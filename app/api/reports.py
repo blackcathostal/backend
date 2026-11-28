@@ -1033,10 +1033,10 @@ def get_eerr_report(
     _: Users = Depends(get_current_user),
 ) -> EerrReportOut:
     """
-    Income statement for one month (DB only — no FNS).
+    Income statement for one month (DB income/expenses).
 
     Income ← issued tax documents by account.
-    Expenses ← received docs + HR amounts already stored in DB.
+    Expenses ← received docs + HR amounts; OTA commissions ← FNS Informes/Comisiones.
     """
     month_start = _parse_period(period)
     ensure_concept_labels_from_coa(db)
