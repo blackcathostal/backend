@@ -313,11 +313,19 @@ def _normalize_cobros_row_to_clp(
     Rewrite Cobros cells so downstream logic always sees CLP.
 
     FNS shows USD rows as 'US$ 110.16' while the page header has 'CL$ - US$: 900'.
+    Keeps the original USD importe so re-Actualizar only rewrites when that
+    USD amount changes — not when the FNS FX rate alone moves.
     """
     out = dict(row)
     converted = False
     rate = float(fx_usd_clp or 0)
+    importe_raw = out.get("Importe") or out.get("Total") or out.get("Monto") or ""
+    if _amount_is_usd(importe_raw):
+        out["_original_currency"] = "USD"
+        out["_original_amount"] = str(float(_money(importe_raw) or 0))
     for key, value in list(out.items()):
+        if key.startswith("_"):
+            continue
         if not _amount_is_usd(value):
             continue
         clp = _money_to_clp(value, fx_usd_clp=rate)

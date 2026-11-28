@@ -979,13 +979,36 @@ def _upsert_docs(
             continue
 
         total_amount = float(item.get("total_amount") or 0)
-        # Issued already imported with same date+amount → keep as-is (no rewrite).
-        # Only fill missing paid status / account. Re-enter when FNS/portal totals change.
+        # Issued already imported with same date + same business amount → keep.
+        # For USD Cobros: compare original US$ monto (not CLP). FX rate changes alone
+        # must not rewrite; only a different USD amount re-enters with the new rate.
+        same_business_amount = abs(float(row.total_amount or 0) - total_amount) <= 0.5
+        if not is_new and version_id == issued_id:
+            new_raw = item.get("raw") if isinstance(item.get("raw"), dict) else {}
+            old_raw: dict = {}
+            if row.raw_json:
+                try:
+                    parsed = json.loads(row.raw_json)
+                    if isinstance(parsed, dict):
+                        old_raw = parsed
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    old_raw = {}
+            new_usd = new_raw.get("_original_amount")
+            old_usd = old_raw.get("_original_amount")
+            if (
+                str(new_raw.get("_original_currency") or "").upper() == "USD"
+                and new_usd is not None
+                and old_usd is not None
+            ):
+                try:
+                    same_business_amount = abs(float(new_usd) - float(old_usd)) <= 0.005
+                except (TypeError, ValueError):
+                    same_business_amount = False
         if (
             not is_new
             and version_id == issued_id
             and row.issued_at == issued_at
-            and abs(float(row.total_amount or 0) - total_amount) <= 0.5
+            and same_business_amount
         ):
             if payment_status_id and row.status_id != payment_status_id:
                 row.status_id = payment_status_id
