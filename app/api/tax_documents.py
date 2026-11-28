@@ -978,6 +978,23 @@ def _upsert_docs(
             # Keep operator-entered Track rows; do not overwrite from scrapes.
             continue
 
+        total_amount = float(item.get("total_amount") or 0)
+        # Issued already imported with same date+amount → keep as-is (no rewrite).
+        # Only fill missing paid status / account. Re-enter when FNS/portal totals change.
+        if (
+            not is_new
+            and version_id == issued_id
+            and row.issued_at == issued_at
+            and abs(float(row.total_amount or 0) - total_amount) <= 0.5
+        ):
+            if payment_status_id and row.status_id != payment_status_id:
+                row.status_id = payment_status_id
+            if not row.accounting_account_id:
+                account_id = _resolve_accounting_account_id(db, item)
+                if account_id:
+                    row.accounting_account_id = account_id
+            continue
+
         row.dte_version_id = version_id
         row.dte_type_id = type_id
         # Issued + received: stamp period from document date (MM-YYYY).
@@ -1007,7 +1024,6 @@ def _upsert_docs(
             )
         row.identification_number = identification_number
         row.issued_at = issued_at
-        total_amount = float(item.get("total_amount") or 0)
         net_amount = float(item.get("net_amount") or 0)
         exempt_amount = float(item.get("exempt_amount") or 0)
         tax_amount = float(item.get("tax_amount") or 0)
@@ -1824,10 +1840,24 @@ async def refresh_tax_documents(
     accounts_assigned = 0
     try:
         issued_id = dte_catalog.version_id_by_code(db, dte_catalog.VERSION_CODE_ISSUED)
-        # Replace issued docs in the refreshed window so prior Cobros/portal
-        # leftovers do not double-count beside income-collections reservation rows.
+        # Issued: do not wipe the window. Upsert keeps unchanged rows; prune only
+        # non-manual docs in range whose folio/type are gone from this scrape.
         if issued_id is not None and int(version_id) == int(issued_id):
-            (
+            moved_utilities = _remove_utility_docs_from_issued(db)
+            if moved_utilities:
+                note = (
+                    f"Se movieron {moved_utilities} doc(s) de Enel/Aguas "
+                    "desde Emitidas a Recibidas."
+                )
+                warning = f"{warning} · {note}" if warning else note
+            keep_keys: set[tuple[int, str]] = set()
+            for doc in docs:
+                type_id = doc.get("dte_type_id")
+                folio = str(doc.get("folio") or "").strip()[:40]
+                if type_id is None or not folio:
+                    continue
+                keep_keys.add((int(type_id), folio))
+            stale = (
                 db.query(TaxDocuments)
                 .filter(
                     TaxDocuments.dte_version_id == int(issued_id),
@@ -1839,14 +1869,21 @@ async def refresh_tax_documents(
                         func.lower(TaxDocuments.source) != "manual",
                     ),
                 )
-                .delete(synchronize_session=False)
+                .all()
             )
-            db.commit()
-            moved_utilities = _remove_utility_docs_from_issued(db)
-            if moved_utilities:
+            removed = 0
+            for row in stale:
+                type_id = row.dte_type_id
+                folio = str(row.folio or "").strip()
+                if type_id is None or not folio:
+                    continue
+                if (int(type_id), folio) not in keep_keys:
+                    db.delete(row)
+                    removed += 1
+            if removed:
+                db.commit()
                 note = (
-                    f"Se movieron {moved_utilities} doc(s) de Enel/Aguas "
-                    "desde Emitidas a Recibidas."
+                    f"Se quitaron {removed} emitida(s) que ya no vienen en FNS/portal."
                 )
                 warning = f"{warning} · {note}" if warning else note
 
