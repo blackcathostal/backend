@@ -267,11 +267,12 @@ def _expense_rows_for_period(
     received_amounts = _received_totals_by_account_id(
         db, date_from=date_from, date_to=date_to
     )
-    commission_amounts: dict[int, float] = {}
-    if use_remote:
-        commission_amounts = _commission_fees_by_account_id(
-            db, date_from=date_from, date_to=date_to, accounts=accounts
-        )
+    # OTA commissions live in FNS Informes/Comisiones (not tax_documents).
+    # Always pull them even when income/expenses are DB-only.
+    commission_amounts = _commission_fees_by_account_id(
+        db, date_from=date_from, date_to=date_to, accounts=accounts
+    )
+    del use_remote  # income path is DB-only; param kept for call-site compatibility
     rows: list[EerrAccountRow] = []
     for account in accounts:
         category = str(account.category or "").strip()
