@@ -42,5 +42,50 @@
     "exclude_months": [12],
     "force_paid": true,
     "active": true
+  },
+  {
+    "identification_number": "76.520.900-1",
+    "company_name": "Insumos Supermercados",
+    "accounting_account_code": "5209",
+    "folio_prefix": "5209",
+    "total_amount": 130000,
+    "dte_type_code": "39",
+    "year": 2026,
+    "force_paid": true,
+    "active": true
+  },
+  {
+    "identification_number": "76.521.000-5",
+    "company_name": "Insumos Vega Central",
+    "accounting_account_code": "5210",
+    "folio_prefix": "5210",
+    "total_amount": 100000,
+    "dte_type_code": "39",
+    "year": 2026,
+    "force_paid": true,
+    "active": true
+  },
+  {
+    "identification_number": "76.520.500-8",
+    "company_name": "Utiles de Oficina",
+    "accounting_account_code": "5205",
+    "folio_prefix": "5205",
+    "total_amount": 20000,
+    "dte_type_code": "39",
+    "year": 2026,
+    "months": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+    "force_paid": true,
+    "active": true
+  },
+  {
+    "identification_number": "76.520.800-2",
+    "company_name": "Insumos Aseo Ornato",
+    "accounting_account_code": "5208",
+    "folio_prefix": "5208",
+    "total_amount": 50000,
+    "dte_type_code": "39",
+    "year": 2026,
+    "force_paid": true,
+    "active": true
   }
 ]
