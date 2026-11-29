@@ -31,7 +31,9 @@ from app.schemas.tax_documents import (
 )
 from app.services import dte_catalog
 from app.services.accounting_concept_map import (
+    catch_all_account,
     ensure_concept_labels_from_coa,
+    load_expense_accounts,
     load_income_accounts,
     lodging_income_account,
     pick_account_from_concepts,
@@ -1185,6 +1187,45 @@ def _backfill_unassigned_issued_to_lodging(
     return len(rows)
 
 
+def _backfill_unassigned_received_to_other_expenses(
+    db: Session,
+    *,
+    year: int | None = None,
+) -> int:
+    """
+    Assign catch-all expense account (Otros gastos, concept_labels '*') to
+    received docs from January–November still missing accounting_account_id.
+    """
+    ensure_concept_labels_from_coa(db)
+    other = catch_all_account(load_expense_accounts(db))
+    if other is None:
+        return 0
+    received_id = dte_catalog.version_id_by_code(db, dte_catalog.VERSION_CODE_RECEIVED)
+    if received_id is None:
+        return 0
+    target_year = int(year or date.today().year)
+    date_from = date(target_year, 1, 1)
+    date_to = date(target_year, 11, 30)
+    other_id = int(other.id)
+    rows = (
+        db.query(TaxDocuments)
+        .filter(
+            TaxDocuments.dte_version_id == int(received_id),
+            TaxDocuments.accounting_account_id.is_(None),
+            TaxDocuments.issued_at.isnot(None),
+            TaxDocuments.issued_at >= date_from,
+            TaxDocuments.issued_at <= date_to,
+        )
+        .all()
+    )
+    if not rows:
+        return 0
+    for row in rows:
+        row.accounting_account_id = other_id
+    db.commit()
+    return len(rows)
+
+
 def _mark_issued_cobros_paid(
     db: Session,
     *,
@@ -2022,6 +2063,14 @@ async def refresh_tax_documents(
                 )
                 warning = f"{warning} · {note}" if warning else note
             seeded = ensure_manual_received_boletas(db)
+            ensure_received_document_account_mappings_from_catalog(db)
+            other_assigned = _backfill_unassigned_received_to_other_expenses(db)
+            if other_assigned:
+                note = (
+                    f"Se asignó Otros gastos a {other_assigned} recibida(s) "
+                    "sin cuenta (enero–noviembre)."
+                )
+                warning = f"{warning} · {note}" if warning else note
             # Re-apply cutoff after seed so Oct manuals stay Imputada Pagada.
             paid_after_seed = _mark_received_through_cutoff_paid(db)
             if paid_after_seed and not paid_marked:

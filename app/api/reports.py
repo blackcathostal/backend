@@ -48,7 +48,11 @@ from app.services.accounting_concept_map import (
     load_fixed_asset_accounts,
     load_income_accounts,
 )
-from app.api.tax_documents import _has_pdf, _mark_received_through_cutoff_paid
+from app.api.tax_documents import (
+    _backfill_unassigned_received_to_other_expenses,
+    _has_pdf,
+    _mark_received_through_cutoff_paid,
+)
 from app.services.extranet_web_client import ExtranetWebError
 from app.services.manual_received_boletas import (
     ensure_manual_received_boletas,
@@ -1046,6 +1050,7 @@ def get_eerr_report(
     ensure_concept_labels_from_coa(db)
     ensure_received_document_account_mappings_from_catalog(db)
     ensure_manual_received_boletas(db)
+    _backfill_unassigned_received_to_other_expenses(db, year=month_start.year)
     _mark_received_through_cutoff_paid(db)
     report = _remap_report_categories(
         db, _build_eerr_report_for_month(db, month_start, use_remote=False)
@@ -1333,6 +1338,7 @@ def get_eerr_consolidated(
     ensure_concept_labels_from_coa(db)
     ensure_received_document_account_mappings_from_catalog(db)
     ensure_manual_received_boletas(db)
+    _backfill_unassigned_received_to_other_expenses(db, year=start.year)
     _mark_received_through_cutoff_paid(db)
 
     cached = load_eerr_month_snapshots(db, period_keys)

@@ -1,4 +1,4 @@
-﻿"""DeepSeek client for Instagram auto-replies with knowledge tool lookup."""
+"""DeepSeek client for Instagram auto-replies with knowledge tool lookup."""
 
 from __future__ import annotations
 
