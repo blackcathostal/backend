@@ -270,6 +270,38 @@ def _ensure_schema_patches() -> None:
                 except Exception:  # noqa: BLE001
                     pass
 
+        if table_exists("issued_document_account_mappings"):
+            if not column_exists(
+                "issued_document_account_mappings", "high_amount_threshold"
+            ):
+                conn.execute(
+                    text(
+                        "ALTER TABLE issued_document_account_mappings "
+                        "ADD COLUMN high_amount_threshold FLOAT NULL"
+                    )
+                )
+            if not column_exists(
+                "issued_document_account_mappings",
+                "high_amount_accounting_account_id",
+            ):
+                conn.execute(
+                    text(
+                        "ALTER TABLE issued_document_account_mappings "
+                        "ADD COLUMN high_amount_accounting_account_id INT NULL"
+                    )
+                )
+                try:
+                    conn.execute(
+                        text(
+                            "ALTER TABLE issued_document_account_mappings "
+                            "ADD CONSTRAINT fk_issued_mapping_high_amount_account "
+                            "FOREIGN KEY (high_amount_accounting_account_id) "
+                            "REFERENCES accounting_accounts(id)"
+                        )
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+
         # Rename legacy accounting_track_documents → tax_documents
         if table_exists("accounting_track_documents") and not table_exists("tax_documents"):
             conn.execute(text("RENAME TABLE accounting_track_documents TO tax_documents"))

@@ -1,6 +1,15 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, func
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -22,6 +31,14 @@ class IssuedDocumentAccountMappings(Base):
         nullable=False,
         index=True,
     )
+    # Optional: when total_amount >= threshold, use high_amount_accounting_account_id.
+    high_amount_threshold: Mapped[float | None] = mapped_column(Float, nullable=True)
+    high_amount_accounting_account_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("accounting_accounts.id"),
+        nullable=True,
+        index=True,
+    )
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
@@ -33,4 +50,11 @@ class IssuedDocumentAccountMappings(Base):
         onupdate=func.now(),
     )
 
-    accounting_account = relationship("AccountingAccounts")
+    accounting_account = relationship(
+        "AccountingAccounts",
+        foreign_keys=[accounting_account_id],
+    )
+    high_amount_accounting_account = relationship(
+        "AccountingAccounts",
+        foreign_keys=[high_amount_accounting_account_id],
+    )

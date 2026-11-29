@@ -1026,6 +1026,7 @@ def _upsert_docs(
             mapped_id = resolve_issued_accounting_account_id(
                 db,
                 identification_number,
+                total_amount=float(item.get("total_amount") or row.total_amount or 0),
                 mapping=issued_account_map,
             )
             if mapped_id:
@@ -1097,10 +1098,11 @@ def _upsert_docs(
         else:
             row.pms_ref = str(class_info.get("pms_ref") or "")[:120]
         if version_id == issued_id:
-            # Customer RUT catalog wins (e.g. Iplacex → Estacionamiento).
+            # Customer RUT catalog wins (e.g. Iplacex by amount → Hospedaje/Estacionamiento).
             mapped_id = resolve_issued_accounting_account_id(
                 db,
                 identification_number,
+                total_amount=float(total_amount or 0),
                 mapping=issued_account_map,
             )
             if mapped_id:

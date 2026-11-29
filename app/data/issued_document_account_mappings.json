@@ -2,8 +2,10 @@
   {
     "identification_number": "78.230.020-2",
     "company_name": "IPLACEX S.A.",
-    "accounting_account_code": "4103",
-    "notes": "Facturas emitidas Iplacex → Estacionamiento",
+    "accounting_account_code": "4101",
+    "high_amount_account_code": "4103",
+    "high_amount_threshold": 1000000,
+    "notes": "Iplacex: total < 1000000 → Hospedaje; total >= 1000000 → Estacionamiento",
     "active": true
   }
 ]
