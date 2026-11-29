@@ -352,14 +352,14 @@ def _fixed_asset_rows_for_period(
     rows: list[EerrAccountRow] = []
     for account in accounts:
         account_id = int(account.id)
-        gross, liquid = received_amounts.get(account_id, (0.0, 0.0))
+        gross, _liquid = received_amounts.get(account_id, (0.0, 0.0))
         rows.append(
             EerrAccountRow(
                 account_id=account_id,
                 code=str(account.code or ""),
                 name=str(account.name or ""),
-                # Show bruto + líquido like egresos; table uses both columns.
-                total=float(liquid),
+                # Single total (bruto); fixed assets are outside ROP egresos.
+                total=float(gross),
                 gross=float(gross),
                 row_kind="fixed_asset",
                 category=str(account.category or "Activo Fijo").strip() or "Activo Fijo",
