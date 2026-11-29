@@ -222,10 +222,11 @@ def _expense_rows_for_period(
     use_remote: bool = False,
 ) -> list[EerrAccountRow]:
     """
-    Egresos: all active gasto accounts (DB only).
+    Egresos for ROP: active gasto accounts (DB only) in Servicios, Mantenimiento,
+    Materiales operativos, Comisiones, Arriendos, Remuneraciones.
     Remuneraciones ← hr_period_amounts;
     OTA commissions ← commission_period_amounts (downloaded on Actualizar Recibidas);
-    other categories ← recibidas Imputada Pagada assigned totals.
+    other categories ← recibidas Imputada Pagada assigned totals (bruto, no IVA strip).
     """
     accounts = load_expense_accounts(db)
     if not accounts:
@@ -828,6 +829,7 @@ def _build_eerr_report_for_month(
         expense_section_title="Egresos",
         expense_rows=expense_rows,
         expenses_total=expenses_total,
+        result_section_title="ROP",
         result_total=result_total,
         fixed_asset_section_title="Activos fijos",
         fixed_asset_rows=fixed_asset_rows,
@@ -1315,6 +1317,7 @@ def get_eerr_consolidated(
         expense_rows=expense_rows,
         column_expense_totals=column_expense_totals,
         expenses_total=float(sum(column_expense_totals.values())),
+        result_section_title="ROP",
         column_result_totals=column_result_totals,
         result_total=float(sum(column_result_totals.values())),
         fixed_asset_section_title="Activos fijos",

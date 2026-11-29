@@ -94,6 +94,7 @@ def empty_eerr_month_report(period: str) -> EerrReportOut:
         expense_section_title="Egresos",
         expense_rows=[],
         expenses_total=0,
+        result_section_title="ROP",
         result_total=0,
         source="eerr_month_snapshots",
     )
