@@ -6,9 +6,11 @@
     "high_amount_account_code": "4103",
     "high_amount_threshold": 1000000,
     "folio_account_codes": {
+      "326": "4101",
+      "331": "4101",
       "426": "4101"
     },
-    "notes": "Iplacex: total < 1000000 → Hospedaje; total >= 1000000 → Estacionamiento; folio 426 → Hospedaje",
+    "notes": "Iplacex: total < 1M Hospedaje; >= 1M Estacionamiento; folios 326/331/426 force Hospedaje",
     "active": true
   }
 ]
