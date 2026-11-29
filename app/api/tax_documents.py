@@ -1131,6 +1131,7 @@ def _upsert_docs(
                     db,
                     identification_number,
                     total_amount=float(item.get("total_amount") or 0),
+                    folio=str(item.get("folio") or folio or ""),
                     mapping=received_account_map,
                 )
                 if mapped_id:
@@ -1306,7 +1307,7 @@ def _list_version(
                 TaxDocuments.source.is_(None),
                 func.lower(TaxDocuments.source) != "servipag",
             )
-        )
+    )
     rows = query.order_by(
         TaxDocuments.issued_at.desc(),
         TaxDocuments.id.desc(),
@@ -1504,6 +1505,7 @@ def create_manual_document(
                 db,
                 identification_number=identification_number,
                 total_amount=float(payload.total_amount or 0),
+                folio=folio,
             )
 
     duplicate = (
@@ -1968,11 +1970,11 @@ async def refresh_tax_documents(
                 warning = f"{warning} · {note}" if warning else note
 
         upserted, classified, suppliers_upserted, customers_upserted = _upsert_docs(
-            db,
-            docs,
-            source=source,
+        db,
+        docs,
+        source=source,
             dte_version_id=version_id,
-            pms_rows=pms_rows,
+        pms_rows=pms_rows,
             match_fns=False,
         )
         # Explicit pass: any issued doc still without account in this range → Hospedaje.
