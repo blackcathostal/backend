@@ -222,7 +222,6 @@ def _ensure_schema_patches() -> None:
                     "DEFAULT CURRENT_TIMESTAMP"
                 )
             )
-
         def table_exists(table_name: str) -> bool:
             return bool(
                 conn.execute(
@@ -237,6 +236,38 @@ def _ensure_schema_patches() -> None:
                     {"table_name": table_name},
                 ).scalar()
             )
+
+        if table_exists("received_document_account_mappings"):
+            if not column_exists(
+                "received_document_account_mappings", "high_amount_threshold"
+            ):
+                conn.execute(
+                    text(
+                        "ALTER TABLE received_document_account_mappings "
+                        "ADD COLUMN high_amount_threshold FLOAT NULL"
+                    )
+                )
+            if not column_exists(
+                "received_document_account_mappings",
+                "high_amount_accounting_account_id",
+            ):
+                conn.execute(
+                    text(
+                        "ALTER TABLE received_document_account_mappings "
+                        "ADD COLUMN high_amount_accounting_account_id INT NULL"
+                    )
+                )
+                try:
+                    conn.execute(
+                        text(
+                            "ALTER TABLE received_document_account_mappings "
+                            "ADD CONSTRAINT fk_received_mapping_high_amount_account "
+                            "FOREIGN KEY (high_amount_accounting_account_id) "
+                            "REFERENCES accounting_accounts(id)"
+                        )
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
 
         # Rename legacy accounting_track_documents → tax_documents
         if table_exists("accounting_track_documents") and not table_exists("tax_documents"):

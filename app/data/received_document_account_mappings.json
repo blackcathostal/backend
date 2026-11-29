@@ -12,5 +12,14 @@
     "accounting_account_code": "5304",
     "notes": "Mantencion piscina",
     "active": true
+  },
+  {
+    "identification_number": "76.283.699-8",
+    "company_name": "FNS CHILE SPA",
+    "accounting_account_code": "5404",
+    "high_amount_account_code": "5418",
+    "high_amount_threshold": 200000,
+    "notes": "Comisión FNS; si total > 200000 va a Plataforma FNS",
+    "active": true
   }
 ]

@@ -37,6 +37,23 @@ def _require_active_account(db: Session, account_id: int) -> AccountingAccounts:
     return account
 
 
+def _validate_high_amount_rule(
+    db: Session,
+    threshold: float | None,
+    high_amount_account_id: int | None,
+) -> None:
+    if threshold is None and high_amount_account_id is None:
+        return
+    if threshold is None or high_amount_account_id is None:
+        raise HTTPException(
+            status_code=400,
+            detail="La regla por monto requiere umbral y cuenta contable",
+        )
+    if float(threshold) <= 0:
+        raise HTTPException(status_code=400, detail="El umbral debe ser mayor a 0")
+    _require_active_account(db, int(high_amount_account_id))
+
+
 def _ensure_unique_rut(
     db: Session, identification_number: str, *, exclude_id: int | None = None
 ) -> None:
@@ -59,7 +76,8 @@ def list_received_document_account_mappings(
     _: Users = Depends(get_current_user),
 ) -> list[dict]:
     query = db.query(ReceivedDocumentAccountMappings).options(
-        joinedload(ReceivedDocumentAccountMappings.accounting_account)
+        joinedload(ReceivedDocumentAccountMappings.accounting_account),
+        joinedload(ReceivedDocumentAccountMappings.high_amount_accounting_account),
     )
     if active_only:
         query = query.filter(ReceivedDocumentAccountMappings.is_active.is_(True))
@@ -97,12 +115,19 @@ def create_received_document_account_mapping(
     if not identification_number:
         raise HTTPException(status_code=400, detail="El RUT / identificador es obligatorio")
     _require_active_account(db, int(payload.accounting_account_id))
+    _validate_high_amount_rule(
+        db,
+        payload.high_amount_threshold,
+        payload.high_amount_accounting_account_id,
+    )
     _ensure_unique_rut(db, identification_number)
 
     row = ReceivedDocumentAccountMappings(
         identification_number=identification_number,
         company_name=str(payload.company_name or "").strip()[:180],
         accounting_account_id=int(payload.accounting_account_id),
+        high_amount_threshold=payload.high_amount_threshold,
+        high_amount_accounting_account_id=payload.high_amount_accounting_account_id,
         notes=(str(payload.notes).strip() if payload.notes else None) or None,
         is_active=bool(payload.is_active),
     )
@@ -136,6 +161,21 @@ def update_received_document_account_mapping(
         raise HTTPException(status_code=404, detail="Mapeo no encontrado")
 
     data = payload.model_dump(exclude_unset=True)
+    next_threshold = (
+        data["high_amount_threshold"]
+        if "high_amount_threshold" in data
+        else row.high_amount_threshold
+    )
+    next_high_amount_account_id = (
+        data["high_amount_accounting_account_id"]
+        if "high_amount_accounting_account_id" in data
+        else row.high_amount_accounting_account_id
+    )
+    _validate_high_amount_rule(
+        db,
+        next_threshold,
+        next_high_amount_account_id,
+    )
     if "identification_number" in data:
         identification_number = normalize_identification_number(data.get("identification_number"))
         if not identification_number:
@@ -148,6 +188,11 @@ def update_received_document_account_mapping(
         account_id = int(data["accounting_account_id"])
         _require_active_account(db, account_id)
         row.accounting_account_id = account_id
+    if "high_amount_threshold" in data:
+        row.high_amount_threshold = data.get("high_amount_threshold")
+    if "high_amount_accounting_account_id" in data:
+        value = data.get("high_amount_accounting_account_id")
+        row.high_amount_accounting_account_id = int(value) if value is not None else None
     if "notes" in data:
         notes = data.get("notes")
         row.notes = (str(notes).strip() if notes is not None else None) or None

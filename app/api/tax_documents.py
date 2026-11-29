@@ -1107,6 +1107,7 @@ def _upsert_docs(
                     mapped_id = resolve_received_accounting_account_id(
                         db,
                         identification_number,
+                        total_amount=float(item.get("total_amount") or 0),
                         mapping=received_account_map,
                     )
                     if mapped_id:
@@ -1479,6 +1480,7 @@ def create_manual_document(
             accounting_account_id = resolve_received_accounting_account_id(
                 db,
                 identification_number=identification_number,
+                total_amount=float(payload.total_amount or 0),
             )
 
     duplicate = (
