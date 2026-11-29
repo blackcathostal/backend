@@ -1097,7 +1097,8 @@ class TaxDocumentsFetchClient:
 
         Each Cobros payment row becomes issued Track line(s). Concept columns
         (Alojamiento, Bar, …) are scaled to Importe so the month total matches
-        the Cobros report. Income-collections only enriches pending by locator.
+        the Cobros report. Income-collections enriches pending + guest name by
+        locator (needed when Cobros Nombre is blank but stay falls in another month).
         """
         if date_to < date_from:
             raise ExtranetWebError("Rango de fechas inválido")
@@ -1122,12 +1123,17 @@ class TaxDocumentsFetchClient:
             logger.warning("Issued refresh CoA unavailable for concepts: %s", exc)
 
         pending_by_locator: dict[str, float] = {}
+        client_by_locator: dict[str, str] = {}
         try:
             # Optional enrichment only — Cobros Importe must still import if this times out.
             for window_from, window_to in _month_windows(date_from, date_to):
-                _, window_pending = self._income_collections_index(
+                window_names, window_pending = self._income_collections_index(
                     window_from, window_to
                 )
+                for locator, name in window_names.items():
+                    label = str(name or "").strip()
+                    if label:
+                        client_by_locator[locator] = label
                 for locator, amount in window_pending.items():
                     pending_by_locator[locator] = max(
                         float(pending_by_locator.get(locator) or 0),
@@ -1135,7 +1141,7 @@ class TaxDocumentsFetchClient:
                     )
         except Exception as exc:  # noqa: BLE001
             logger.warning(
-                "Issued refresh: income-collections pending enrich skipped: %s",
+                "Issued refresh: income-collections enrich skipped: %s",
                 exc,
             )
         merged: dict[str, dict[str, Any]] = {}
@@ -1157,6 +1163,13 @@ class TaxDocumentsFetchClient:
                 _find_col(row, "Tipo documento", "Tipo") or ""
             ).strip() or dte_catalog.TYPE_CODE_VOUCHER
             company_name = _find_col(row, "Nombre", "Cliente", "Titular")
+            ingreso_name = str(client_by_locator.get(locator) or "").strip()
+            # Cobros often blanks Nombre; income-collections keeps Datos cliente by locator.
+            if ingreso_name and (
+                not company_name
+                or _norm(company_name) in {"consumos", "consumos consumos"}
+            ):
+                company_name = ingreso_name
             channel = _find_col(row, "Canal")
             issued_at = _parse_date(_find_col(row, "Fecha", "Creado el"))
             # Informe Cobros = payments already collected → always Imputada Pagada.
@@ -1203,6 +1216,7 @@ class TaxDocumentsFetchClient:
                     "fns_action": "Cobros",
                     "doc_type": raw_type,
                     "sales_channel": channel,
+                    "Nombre": company_name,
                 },
             }
 
