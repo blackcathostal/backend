@@ -21,6 +21,7 @@ from app.api import (
     media,
     places,
     posts,
+    issued_document_account_mappings,
     received_document_account_mappings,
     reports,
     reviews,
@@ -59,6 +60,7 @@ api_router.include_router(facebook.router)
 api_router.include_router(analytics.router)
 api_router.include_router(terms.router)
 api_router.include_router(accounting_accounts.router)
+api_router.include_router(issued_document_account_mappings.router)
 api_router.include_router(received_document_account_mappings.router)
 api_router.include_router(reports.router)
 api_router.include_router(human_resources.router)

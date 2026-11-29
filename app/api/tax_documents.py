@@ -42,6 +42,11 @@ from app.services.accounting_classify import classify_document
 from app.services.tax_documents_fetch import TaxDocumentsFetchClient, _split_cl_iva
 from app.services.extranet_web_client import ExtranetWebError
 from app.services.manual_received_boletas import ensure_manual_received_boletas
+from app.services.issued_document_account_map import (
+    ensure_issued_document_account_mappings_from_catalog,
+    load_active_issued_account_map,
+    resolve_issued_accounting_account_id,
+)
 from app.services.received_document_account_map import (
     ensure_received_document_account_mappings_from_catalog,
     load_active_received_account_map,
@@ -822,9 +827,11 @@ def _upsert_docs(
     if issued_id and int(dte_version_id or 0) == int(issued_id):
         # Keep lodging/Hospedaje labels available for invoice defaults.
         ensure_concept_labels_from_coa(db)
+        ensure_issued_document_account_mappings_from_catalog(db)
     if received_id and int(dte_version_id or 0) == int(received_id):
         ensure_concept_labels_from_coa(db)
         ensure_received_document_account_mappings_from_catalog(db)
+    issued_account_map = load_active_issued_account_map(db) if issued_id else {}
     received_account_map = (
         load_active_received_account_map(db) if received_id else {}
     )
@@ -1016,7 +1023,14 @@ def _upsert_docs(
         ):
             if payment_status_id and row.status_id != payment_status_id:
                 row.status_id = payment_status_id
-            if not row.accounting_account_id:
+            mapped_id = resolve_issued_accounting_account_id(
+                db,
+                identification_number,
+                mapping=issued_account_map,
+            )
+            if mapped_id:
+                row.accounting_account_id = mapped_id
+            elif not row.accounting_account_id:
                 account_id = _resolve_accounting_account_id(db, item)
                 if account_id:
                     row.accounting_account_id = account_id
@@ -1083,8 +1097,16 @@ def _upsert_docs(
         else:
             row.pms_ref = str(class_info.get("pms_ref") or "")[:120]
         if version_id == issued_id:
-            # Only fill when empty so manual classify is kept; invoices → Hospedaje by default.
-            if not row.accounting_account_id:
+            # Customer RUT catalog wins (e.g. Iplacex → Estacionamiento).
+            mapped_id = resolve_issued_accounting_account_id(
+                db,
+                identification_number,
+                mapping=issued_account_map,
+            )
+            if mapped_id:
+                row.accounting_account_id = mapped_id
+            elif not row.accounting_account_id:
+                # Only fill when empty so manual classify is kept; invoices → Hospedaje.
                 account_id = _resolve_accounting_account_id(db, item)
                 if account_id:
                     row.accounting_account_id = account_id
