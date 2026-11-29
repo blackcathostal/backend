@@ -35,7 +35,7 @@
   {"code": "5210", "name": "Insumos Vega Central", "category": "Materiales operativos", "account_type": "gasto", "nature": "deudora", "sort_order": 90, "concept_labels": ["Vega Central", "Insumos Vega Central", "Insumo Vega", "Vega"]},
 
   {"code": "5301", "name": "Mantención Ascensores", "category": "Mantenimiento", "account_type": "gasto", "nature": "deudora", "sort_order": 10, "concept_labels": ["Ascensor", "Ascensores", "Insumo Ascensor", "Insumos Ascensor", "insumo de ascensor", "Duplex"]},
-  {"code": "5302", "name": "Mantención Fumigación", "category": "Servicios", "account_type": "gasto", "nature": "deudora", "sort_order": 25, "concept_labels": ["Fumigación", "Fumigacion", "Mantención Fumigación"]},
+  {"code": "5302", "name": "Fumigación", "category": "Servicios", "account_type": "gasto", "nature": "deudora", "sort_order": 25, "concept_labels": ["Fumigación", "Fumigacion", "Mantención Fumigación"]},
   {"code": "5303", "name": "Mantencion General", "category": "Mantenimiento", "account_type": "gasto", "nature": "deudora", "sort_order": 30},
   {"code": "5304", "name": "Mantención Piscina", "category": "Mantenimiento", "account_type": "gasto", "nature": "deudora", "sort_order": 40, "concept_labels": ["Piscina", "Mantencion Piscina", "Mantenimiento Piscina"]},
   {"code": "5305", "name": "Mantención Termos", "category": "Mantenimiento", "account_type": "gasto", "nature": "deudora", "sort_order": 50, "concept_labels": ["Termos", "Thermos", "Mantencion Termos", "Mantenimiento Termos"]},
