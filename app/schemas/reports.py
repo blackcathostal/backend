@@ -30,7 +30,7 @@ class EerrReportOut(BaseModel):
     # Sum of expense líquidos (VAT categories net) + Arriendos + Remuneraciones.
     expenses_total: float = 0
     # ROP = income net − expenses_total.
-    result_section_title: str = "ROP"
+    result_section_title: str = "ROP (Resultado Operacional)"
     result_total: float = 0
     fixed_asset_section_title: str = "Activos fijos"
     fixed_asset_rows: list[EerrAccountRow] = Field(default_factory=list)
@@ -77,7 +77,7 @@ class EerrConsolidatedOut(BaseModel):
     column_expense_totals: dict[str, float] = Field(default_factory=dict)
     expenses_total: float = 0
     # ROP = neto − egresos (same as monthly EERR).
-    result_section_title: str = "ROP"
+    result_section_title: str = "ROP (Resultado Operacional)"
     column_result_totals: dict[str, float] = Field(default_factory=dict)
     result_total: float = 0
     fixed_asset_section_title: str = "Activos fijos"
