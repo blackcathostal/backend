@@ -10,6 +10,7 @@ from app.models.contact_groups import ContactGroups
 from app.models.contact_inquiries import ContactInquiries
 from app.models.contacts import Contacts
 from app.models.hostel_info import CommonAnswers, HostelInfo
+from app.models.commission_period_amounts import CommissionPeriodAmounts
 from app.models.hr_period_amounts import HrPeriodAmounts
 from app.models.logs import Logs
 from app.models.eerr_month_snapshots import EerrMonthSnapshots
@@ -60,6 +61,7 @@ __all__ = [
     "Services",
     "Rooms",
     "HostelInfo",
+    "CommissionPeriodAmounts",
     "HrPeriodAmounts",
     "EerrMonthSnapshots",
     "OccupancyDayStats",

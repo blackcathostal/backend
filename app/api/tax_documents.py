@@ -47,6 +47,10 @@ from app.services.received_document_account_map import (
     load_active_received_account_map,
     resolve_received_accounting_account_id,
 )
+from app.services.commission_fees import (
+    replace_commission_period_amounts,
+    scrape_commission_fee_rows,
+)
 from app.services.utility_bills import (
     fetch_utility_received_documents,
     load_utility_bill_accounts,
@@ -1761,12 +1765,21 @@ def _scrape_tax_documents_sync(
     received_id: int,
     date_from: date,
     date_to: date,
-) -> tuple[list[dict[str, Any]], str, str, list[dict]]:
+) -> tuple[
+    list[dict[str, Any]],
+    str,
+    str,
+    list[dict],
+    list[dict[str, Any]],
+    list[str],
+]:
     """Blocking FNS/portal scrape — must run off the asyncio event loop."""
     warning = ""
     docs: list[dict[str, Any]] = []
     source = "extranet_web"
     pms_rows: list[dict] = []
+    commission_rows: list[dict[str, Any]] = []
+    commission_periods: list[str] = []
 
     if version_id == received_id:
         # Recibidas = libro de compras (billing portal). Contabilidad extranet does not expose it.
@@ -1782,6 +1795,18 @@ def _scrape_tax_documents_sync(
                 f"{warning} · Servipag: {utility_warning}"
                 if warning
                 else f"Servipag: {utility_warning}"
+            )
+        # Download FNS OTA commissions for the same window (stored in DB for EERR).
+        (
+            commission_rows,
+            commission_periods,
+            commission_warning,
+        ) = scrape_commission_fee_rows(date_from, date_to)
+        if commission_warning:
+            warning = (
+                f"{warning} · {commission_warning}"
+                if warning
+                else commission_warning
             )
     else:
         # Issued = FNS Informes → Cobros (Importe) + facturas from facturacion.cl.
@@ -1817,7 +1842,7 @@ def _scrape_tax_documents_sync(
                 else f"Portal: {portal_error}"
             )
 
-    return docs, source, warning, pms_rows
+    return docs, source, warning, pms_rows, commission_rows, commission_periods
 
 
 @router.post("/refresh", response_model=TaxDocumentRefreshResult)
@@ -1842,7 +1867,14 @@ async def refresh_tax_documents(
     try:
         # Keep the event loop free so login /auth/me and other views stay responsive
         # while FNS/facturacion scrapes run (can take several minutes).
-        docs, source, warning, pms_rows = await asyncio.to_thread(
+        (
+            docs,
+            source,
+            warning,
+            pms_rows,
+            commission_rows,
+            commission_periods,
+        ) = await asyncio.to_thread(
             _scrape_tax_documents_sync,
             version_id=version_id,
             received_id=received_id,
@@ -1976,6 +2008,16 @@ async def refresh_tax_documents(
                 note = (
                     f"Se cargaron/actualizaron {seeded} boleta(s) manuales "
                     "(Mantención / Electricidad / Agua)."
+                )
+                warning = f"{warning} · {note}" if warning else note
+            # Persist FNS commissions downloaded during the scrape (12-month window).
+            if commission_periods:
+                stored = replace_commission_period_amounts(
+                    db, commission_rows, periods=commission_periods
+                )
+                note = (
+                    f"Se descargaron {stored} comisión(es) FNS "
+                    f"({len(commission_periods)} mes(es)) para EERR."
                 )
                 warning = f"{warning} · {note}" if warning else note
     except IntegrityError as exc:

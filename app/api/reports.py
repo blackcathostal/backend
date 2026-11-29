@@ -19,6 +19,10 @@ from app.models.hr_period_amounts import HrPeriodAmounts
 from app.models.suppliers import Suppliers
 from app.models.tax_documents import TaxDocuments
 from app.models.users import Users
+from app.services.commission_fees import (
+    load_commission_amounts_by_account_id,
+    load_commission_detail_lines,
+)
 from app.schemas.reports import (
     EerrAccountRow,
     EerrConsolidatedOut,
@@ -39,7 +43,6 @@ from app.services.eerr_snapshots import (
 )
 from app.services import dte_catalog
 from app.services.accounting_concept_map import (
-    account_code_for_concept,
     ensure_concept_labels_from_coa,
     load_expense_accounts,
     load_fixed_asset_accounts,
@@ -210,43 +213,6 @@ def _received_totals_by_account_id(
     return totals
 
 
-def _commission_fees_by_account_id(
-    db: Session,
-    *,
-    date_from: date,
-    date_to: date,
-    accounts: list[AccountingAccounts],
-) -> dict[int, float]:
-    """
-    Map FNS Informes/Comisiones channel fees (Booking, Expedia, …) to gasto accounts
-    via accounting_accounts.concept_labels.
-    """
-    if not accounts:
-        return {}
-    try:
-        client = TaxDocumentsFetchClient()
-        by_channel = client.fetch_commission_fees_by_channel(date_from, date_to)
-    except ExtranetWebError as exc:
-        logger.warning("EERR commissions unavailable: %s", exc)
-        return {}
-    code_to_id = {
-        str(account.code or "").strip(): int(account.id)
-        for account in accounts
-        if str(account.code or "").strip()
-    }
-    totals: dict[int, float] = {}
-    for channel, fee in by_channel.items():
-        # Do not fall through to income catch-all (*) for OTA channel names.
-        code = account_code_for_concept(channel, accounts, allow_catch_all=False)
-        if not code:
-            continue
-        account_id = code_to_id.get(str(code))
-        if account_id is None:
-            continue
-        totals[account_id] = float(totals.get(account_id, 0.0) + float(fee or 0))
-    return totals
-
-
 def _expense_rows_for_period(
     db: Session,
     *,
@@ -258,7 +224,8 @@ def _expense_rows_for_period(
     """
     Egresos: all active gasto accounts (DB only).
     Remuneraciones ← hr_period_amounts;
-    other categories (incl. commissions) ← recibidas Imputada Pagada assigned totals.
+    OTA commissions ← commission_period_amounts (downloaded on Actualizar Recibidas);
+    other categories ← recibidas Imputada Pagada assigned totals.
     """
     accounts = load_expense_accounts(db)
     if not accounts:
@@ -267,11 +234,7 @@ def _expense_rows_for_period(
     received_amounts = _received_totals_by_account_id(
         db, date_from=date_from, date_to=date_to
     )
-    # OTA commissions live in FNS Informes/Comisiones (not tax_documents).
-    # Always pull them even when income/expenses are DB-only.
-    commission_amounts = _commission_fees_by_account_id(
-        db, date_from=date_from, date_to=date_to, accounts=accounts
-    )
+    commission_amounts = load_commission_amounts_by_account_id(db, period_key)
     del use_remote  # income path is DB-only; param kept for call-site compatibility
     rows: list[EerrAccountRow] = []
     for account in accounts:
@@ -282,7 +245,7 @@ def _expense_rows_for_period(
         elif account_id in commission_amounts and abs(
             float(commission_amounts.get(account_id, 0.0))
         ) > 0.5:
-            # Prefer FNS channel commission when present; keep recibidas if higher.
+            # Prefer downloaded FNS commissions; keep recibidas if higher.
             amount = max(
                 float(commission_amounts.get(account_id, 0.0)),
                 float(received_amounts.get(account_id, 0.0)),
@@ -670,49 +633,6 @@ def _received_tax_document_lines(
     return lines
 
 
-def _commission_detail_lines_for_account(
-    *,
-    date_from: date,
-    date_to: date,
-    accounts: list[AccountingAccounts],
-    account_id: int,
-) -> list[dict]:
-    """FNS channel commission fees that map to the given expense account."""
-    try:
-        client = TaxDocumentsFetchClient()
-        by_channel = client.fetch_commission_fees_by_channel(date_from, date_to)
-    except ExtranetWebError as exc:
-        logger.warning("EERR commission detail unavailable: %s", exc)
-        return []
-    code_to_id = {
-        str(account.code or "").strip(): int(account.id)
-        for account in accounts
-        if str(account.code or "").strip()
-    }
-    lines: list[dict] = []
-    for channel, fee in by_channel.items():
-        amount = float(fee or 0)
-        if abs(amount) <= 0.5:
-            continue
-        code = account_code_for_concept(channel, accounts, allow_catch_all=False)
-        if not code:
-            continue
-        if code_to_id.get(str(code)) != int(account_id):
-            continue
-        lines.append(
-            {
-                "issued_at": None,
-                "folio": "",
-                "doc_type": "Comisión",
-                "company_name": str(channel or "")[:220],
-                "locator": "",
-                "concept": f"Comisión {channel}".strip(),
-                "amount": amount,
-            }
-        )
-    return lines
-
-
 def _issued_tax_document_lines(
     db: Session,
     *,
@@ -1033,10 +953,10 @@ def get_eerr_report(
     _: Users = Depends(get_current_user),
 ) -> EerrReportOut:
     """
-    Income statement for one month (DB income/expenses).
+    Income statement for one month (DB only).
 
     Income ← issued tax documents by account.
-    Expenses ← received docs + HR amounts; OTA commissions ← FNS Informes/Comisiones.
+    Expenses ← received docs + HR amounts + commission_period_amounts.
     """
     month_start = _parse_period(period)
     ensure_concept_labels_from_coa(db)
@@ -1160,6 +1080,11 @@ def get_eerr_detail(
 
     raw_lines: list[dict] = []
     if kind == "expense":
+        cat_norm = (
+            expense_category.lower()
+            .replace("ó", "o")
+            .replace("í", "i")
+        )
         if expense_category.lower() == "remuneraciones" and resolved_id is not None:
             hr_amount = float(
                 _hr_amounts_by_account_id(db, _period_key(month_start)).get(
@@ -1178,8 +1103,21 @@ def get_eerr_detail(
                         "amount": hr_amount,
                     }
                 ]
+        elif "comision" in cat_norm and resolved_id is not None:
+            # Downloaded FNS commissions (Actualizar Recibidas) — DB only.
+            raw_lines = load_commission_detail_lines(
+                db,
+                period_key=_period_key(month_start),
+                account_id=int(resolved_id),
+            )
+            if not raw_lines:
+                raw_lines = _received_tax_document_lines(
+                    db,
+                    date_from=month_start,
+                    date_to=month_finish,
+                    account_id=int(resolved_id),
+                )
         else:
-            # DB only — do not pull FNS Informes/Comisiones for detail.
             raw_lines = _received_tax_document_lines(
                 db,
                 date_from=month_start,
