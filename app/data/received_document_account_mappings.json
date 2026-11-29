@@ -63,5 +63,14 @@
     "accounting_account_code": "5419",
     "notes": "Alimentación Casino Externo",
     "active": true
+  },
+  {
+    "identification_number": "76.665.291-3",
+    "company_name": "COMERCIAL VUOSI Y COMPAÑIA LIMITADA",
+    "accounting_account_code": "5307",
+    "high_amount_account_code": "1202",
+    "high_amount_threshold": 500000,
+    "notes": "Mantencion aire acondicionado; si total > 500000 va a Compra Aire Acondicionado",
+    "active": true
   }
 ]
