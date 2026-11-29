@@ -7,7 +7,10 @@ class EerrAccountRow(BaseModel):
     account_id: int | None = None
     code: str = ""
     name: str = ""
+    # For expenses: líquido (base of Total egresos / ROP). For income: account total.
     total: float = 0
+    # Expense bruto (with IVA when applicable). Defaults to total when unset.
+    gross: float = 0
     # account = chart row; pending / unclassified = remainder detail (not a CoA dump)
     row_kind: str = "account"
     # Expense grouping label from accounting_accounts.category (UI may be Spanish).
@@ -24,9 +27,9 @@ class EerrReportOut(BaseModel):
     grand_tax: float = 0
     expense_section_title: str = "Egresos"
     expense_rows: list[EerrAccountRow] = Field(default_factory=list)
+    # Sum of expense líquidos (VAT categories net) + Arriendos + Remuneraciones.
     expenses_total: float = 0
-    # ROP = income net − egresos (Servicios, Mantenimiento, Materiales,
-    # Comisiones, Arriendos, Remuneraciones — bruto, no IVA strip).
+    # ROP = income net − expenses_total.
     result_section_title: str = "ROP"
     result_total: float = 0
     fixed_asset_section_title: str = "Activos fijos"
@@ -45,8 +48,12 @@ class EerrConsolidatedRow(BaseModel):
     account_id: int | None = None
     code: str = ""
     name: str = ""
+    # Per-period líquido (egresos base) or income amount.
     amounts: dict[str, float] = Field(default_factory=dict)
     total: float = 0
+    # Per-period bruto for expense rows (with IVA when applicable).
+    gross_amounts: dict[str, float] = Field(default_factory=dict)
+    gross: float = 0
     row_kind: str = "account"
     category: str = ""
 

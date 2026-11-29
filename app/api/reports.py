@@ -175,19 +175,60 @@ def _hr_amounts_by_account_id(db: Session, period_key: str) -> dict[int, float]:
     }
 
 
-def _received_totals_by_account_id(
+def _normalize_category_key(value: object) -> str:
+    text = str(value or "").strip().lower()
+    return (
+        text.replace("ó", "o")
+        .replace("á", "a")
+        .replace("é", "e")
+        .replace("í", "i")
+        .replace("ú", "u")
+    )
+
+
+def _expense_category_uses_net(category: object) -> bool:
+    """Servicios / Mantenimiento / Materiales / Comisiones use líquido in egresos."""
+    key = _normalize_category_key(category)
+    if key.startswith("materiales"):
+        return True
+    return key in {
+        "servicios",
+        "mantenimiento",
+        "mantencion",
+        "comisiones",
+    }
+
+
+def _doc_liquid_amount(row: TaxDocuments) -> float:
+    """Líquido = net + exempt; fall back to backing IVA out of total."""
+    type_code = ""
+    dte_type = getattr(row, "dte_type", None)
+    if dte_type is not None:
+        type_code = str(getattr(dte_type, "code", "") or getattr(dte_type, "name", "") or "")
+    net, exempt, _tax = _split_cl_iva(
+        float(row.total_amount or 0),
+        doc_type=type_code,
+        net_amount=float(row.net_amount or 0),
+        exempt_amount=float(row.exempt_amount or 0),
+        tax_amount=float(row.tax_amount or 0),
+    )
+    return float(net + exempt)
+
+
+def _received_gross_and_net_by_account_id(
     db: Session,
     *,
     date_from: date,
     date_to: date,
-) -> dict[int, float]:
-    """Σ recibidas Imputada Pagada by assigned accounting account for the month."""
+) -> dict[int, tuple[float, float]]:
+    """Σ recibidas Imputada Pagada → account_id → (bruto, líquido)."""
     received_id = dte_catalog.version_id_by_code(db, dte_catalog.VERSION_CODE_RECEIVED)
     paid_id = dte_catalog.paid_status_id(db)
     if received_id is None or paid_id is None:
         return {}
     rows = (
         db.query(TaxDocuments)
+        .options(joinedload(TaxDocuments.dte_type))
         .filter(
             TaxDocuments.dte_version_id == int(received_id),
             TaxDocuments.status_id == int(paid_id),
@@ -198,7 +239,7 @@ def _received_totals_by_account_id(
         )
         .all()
     )
-    totals: dict[int, float] = {}
+    totals: dict[int, tuple[float, float]] = {}
     for row in rows:
         if is_retired_manual_seed(
             identification_number=row.identification_number,
@@ -209,8 +250,24 @@ def _received_totals_by_account_id(
         ):
             continue
         account_id = int(row.accounting_account_id)
-        totals[account_id] = float(totals.get(account_id, 0.0) + float(row.total_amount or 0))
+        gross = float(row.total_amount or 0)
+        liquid = _doc_liquid_amount(row)
+        prev_gross, prev_liquid = totals.get(account_id, (0.0, 0.0))
+        totals[account_id] = (prev_gross + gross, prev_liquid + liquid)
     return totals
+
+
+def _received_totals_by_account_id(
+    db: Session,
+    *,
+    date_from: date,
+    date_to: date,
+) -> dict[int, float]:
+    """Σ recibidas Imputada Pagada bruto by assigned accounting account."""
+    paired = _received_gross_and_net_by_account_id(
+        db, date_from=date_from, date_to=date_to
+    )
+    return {account_id: float(gross) for account_id, (gross, _net) in paired.items()}
 
 
 def _expense_rows_for_period(
@@ -222,17 +279,18 @@ def _expense_rows_for_period(
     use_remote: bool = False,
 ) -> list[EerrAccountRow]:
     """
-    Egresos for ROP: active gasto accounts (DB only) in Servicios, Mantenimiento,
-    Materiales operativos, Comisiones, Arriendos, Remuneraciones.
-    Remuneraciones ← hr_period_amounts;
+    Egresos for ROP: active gasto accounts (DB only).
+    Remuneraciones ← hr_period_amounts (bruto = líquido);
     OTA commissions ← commission_period_amounts (downloaded on Actualizar Recibidas);
-    other categories ← recibidas Imputada Pagada assigned totals (bruto, no IVA strip).
+    other categories ← recibidas Imputada Pagada.
+    Servicios / Mantenimiento / Materiales / Comisiones expose bruto + líquido;
+    Total egresos / ROP uses líquido for those + full Arriendos + Remuneraciones.
     """
     accounts = load_expense_accounts(db)
     if not accounts:
         return []
     hr_amounts = _hr_amounts_by_account_id(db, period_key)
-    received_amounts = _received_totals_by_account_id(
+    received_amounts = _received_gross_and_net_by_account_id(
         db, date_from=date_from, date_to=date_to
     )
     commission_amounts = load_commission_amounts_by_account_id(db, period_key)
@@ -241,24 +299,36 @@ def _expense_rows_for_period(
     for account in accounts:
         category = str(account.category or "").strip()
         account_id = int(account.id)
-        if category.lower() == "remuneraciones":
+        recv_gross, recv_liquid = received_amounts.get(account_id, (0.0, 0.0))
+        if _normalize_category_key(category) == "remuneraciones":
             amount = float(hr_amounts.get(account_id, 0.0))
+            gross = amount
+            liquid = amount
         elif account_id in commission_amounts and abs(
             float(commission_amounts.get(account_id, 0.0))
         ) > 0.5:
             # Prefer downloaded FNS commissions; keep recibidas if higher.
-            amount = max(
-                float(commission_amounts.get(account_id, 0.0)),
-                float(received_amounts.get(account_id, 0.0)),
-            )
+            commission_gross = float(commission_amounts.get(account_id, 0.0))
+            if abs(commission_gross) >= abs(float(recv_gross)):
+                gross = commission_gross
+                net, exempt, _tax = _split_cl_iva(commission_gross)
+                liquid = float(net + exempt)
+            else:
+                gross = float(recv_gross)
+                liquid = float(recv_liquid)
         else:
-            amount = float(received_amounts.get(account_id, 0.0))
+            gross = float(recv_gross)
+            liquid = float(recv_liquid)
+        if not _expense_category_uses_net(category):
+            # Arriendos (and any other non-VAT egreso): egresos uses bruto.
+            liquid = gross
         rows.append(
             EerrAccountRow(
                 account_id=account_id,
                 code=str(account.code or ""),
                 name=str(account.name or ""),
-                total=amount,
+                total=liquid,
+                gross=gross,
                 row_kind="expense",
                 category=category,
             )
@@ -276,18 +346,20 @@ def _fixed_asset_rows_for_period(
     accounts = load_fixed_asset_accounts(db)
     if not accounts:
         return []
-    received_amounts = _received_totals_by_account_id(
+    received_amounts = _received_gross_and_net_by_account_id(
         db, date_from=date_from, date_to=date_to
     )
     rows: list[EerrAccountRow] = []
     for account in accounts:
         account_id = int(account.id)
+        gross, _liquid = received_amounts.get(account_id, (0.0, 0.0))
         rows.append(
             EerrAccountRow(
                 account_id=account_id,
                 code=str(account.code or ""),
                 name=str(account.name or ""),
-                total=float(received_amounts.get(account_id, 0.0)),
+                total=float(gross),
+                gross=float(gross),
                 row_kind="fixed_asset",
                 category=str(account.category or "Activo Fijo").strip() or "Activo Fijo",
             )
@@ -878,16 +950,21 @@ def _pivot_eerr_rows(
         for row in source_rows:
             identity = _consolidated_row_key(row)
             amount = float(row.total or 0)
+            gross_amount = float(getattr(row, "gross", 0) or 0) or amount
             existing = buckets.get(identity)
             if existing is None:
                 amounts = {period: 0.0 for period in period_keys}
                 amounts[key] = amount
+                gross_amounts = {period: 0.0 for period in period_keys}
+                gross_amounts[key] = gross_amount
                 existing = EerrConsolidatedRow(
                     account_id=row.account_id,
                     code=str(row.code or ""),
                     name=str(row.name or ""),
                     amounts=amounts,
                     total=amount,
+                    gross_amounts=gross_amounts,
+                    gross=gross_amount,
                     row_kind=str(row.row_kind or default_kind),
                     category=str(row.category or ""),
                 )
@@ -896,6 +973,10 @@ def _pivot_eerr_rows(
                 continue
             existing.amounts[key] = float(existing.amounts.get(key, 0.0) + amount)
             existing.total = float(existing.total or 0) + amount
+            existing.gross_amounts[key] = float(
+                existing.gross_amounts.get(key, 0.0) + gross_amount
+            )
+            existing.gross = float(existing.gross or 0) + gross_amount
             if not existing.category and row.category:
                 existing.category = str(row.category or "")
     rows: list[EerrConsolidatedRow] = []
