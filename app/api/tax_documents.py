@@ -1029,6 +1029,7 @@ def _upsert_docs(
                 db,
                 identification_number,
                 total_amount=float(item.get("total_amount") or row.total_amount or 0),
+                folio=folio,
                 mapping=issued_account_map,
             )
             if mapped_id:
@@ -1105,6 +1106,7 @@ def _upsert_docs(
                 db,
                 identification_number,
                 total_amount=float(total_amount or 0),
+                folio=folio,
                 mapping=issued_account_map,
             )
             if mapped_id:

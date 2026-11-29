@@ -150,6 +150,34 @@ def ensure_issued_document_account_mappings_from_catalog(db: Session) -> int:
     return changed
 
 
+def _folio_account_ids_from_catalog(db: Session) -> dict[str, dict[str, int]]:
+    """Customer RUT → {folio → accounting_account_id} from catalog."""
+    accounts_by_code = {
+        str(row.code or "").strip(): int(row.id)
+        for row in db.query(AccountingAccounts).filter(AccountingAccounts.is_active.is_(True)).all()
+        if str(row.code or "").strip()
+    }
+    out: dict[str, dict[str, int]] = {}
+    for item in _load_catalog_rows():
+        if not bool(item.get("active", True)):
+            continue
+        key = normalize_identification_number(item.get("identification_number"))
+        raw_folios = item.get("folio_account_codes")
+        if not key or not isinstance(raw_folios, dict) or not raw_folios:
+            continue
+        folio_ids: dict[str, int] = {}
+        for folio_raw, code_raw in raw_folios.items():
+            folio = str(folio_raw or "").strip()
+            code = str(code_raw or "").strip()
+            account_id = accounts_by_code.get(code)
+            if not folio or not account_id:
+                continue
+            folio_ids[folio] = int(account_id)
+        if folio_ids:
+            out[key] = folio_ids
+    return out
+
+
 def _apply_issued_accounts_from_map(db: Session) -> int:
     """Assign mapped accounts to issued docs for mapped customer RUTs."""
     mapping = load_active_issued_account_map(db)
@@ -170,6 +198,7 @@ def _apply_issued_accounts_from_map(db: Session) -> int:
             db,
             row.identification_number,
             total_amount=float(row.total_amount or 0),
+            folio=row.folio,
             mapping=mapping,
         )
         if not account_id:
@@ -183,16 +212,14 @@ def _apply_issued_accounts_from_map(db: Session) -> int:
     return updated
 
 
-def load_active_issued_account_map(
-    db: Session,
-) -> dict[str, dict[str, float | int | None]]:
+def load_active_issued_account_map(db: Session) -> dict[str, dict]:
     """Return active issued-account rules keyed by normalized customer id."""
     rows = (
         db.query(IssuedDocumentAccountMappings)
         .filter(IssuedDocumentAccountMappings.is_active.is_(True))
         .all()
     )
-    mapping: dict[str, dict[str, float | int | None]] = {}
+    mapping: dict[str, dict] = {}
     for row in rows:
         key = normalize_identification_number(row.identification_number)
         if not key:
@@ -211,7 +238,13 @@ def load_active_issued_account_map(
                     if row.high_amount_accounting_account_id
                     else None
                 ),
+                "folio_account_ids": {},
             }
+    folio_overrides = _folio_account_ids_from_catalog(db)
+    for key, folio_ids in folio_overrides.items():
+        if key not in mapping:
+            continue
+        mapping[key]["folio_account_ids"] = folio_ids
     return mapping
 
 
@@ -220,7 +253,8 @@ def resolve_issued_accounting_account_id(
     identification_number: str | None,
     *,
     total_amount: float | None = None,
-    mapping: dict[str, dict[str, float | int | None]] | None = None,
+    folio: str | None = None,
+    mapping: dict | None = None,
 ) -> int | None:
     key = normalize_identification_number(identification_number)
     if not key:
@@ -230,16 +264,21 @@ def resolve_issued_accounting_account_id(
     if not rule:
         return None
     account_id = int(rule.get("accounting_account_id") or 0)
-    threshold = rule.get("high_amount_threshold")
-    high_amount_account_id = int(rule.get("high_amount_accounting_account_id") or 0)
-    # >= threshold → high account (e.g. Iplacex < 1M Hospedaje, >= 1M Estacionamiento).
-    if (
-        total_amount is not None
-        and threshold is not None
-        and float(total_amount) >= float(threshold)
-        and high_amount_account_id > 0
-    ):
-        account_id = high_amount_account_id
+    folio_key = str(folio or "").strip()
+    folio_account_ids = rule.get("folio_account_ids") or {}
+    if folio_key and isinstance(folio_account_ids, dict) and folio_key in folio_account_ids:
+        account_id = int(folio_account_ids.get(folio_key) or 0)
+    else:
+        threshold = rule.get("high_amount_threshold")
+        high_amount_account_id = int(rule.get("high_amount_accounting_account_id") or 0)
+        # >= threshold → high account (e.g. Iplacex < 1M Hospedaje, >= 1M Estacionamiento).
+        if (
+            total_amount is not None
+            and threshold is not None
+            and float(total_amount) >= float(threshold)
+            and high_amount_account_id > 0
+        ):
+            account_id = high_amount_account_id
     if not account_id:
         return None
     active = (
