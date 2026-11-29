@@ -1127,15 +1127,14 @@ def _upsert_docs(
                     )
                     if account is not None:
                         row.accounting_account_id = int(account.id)
-                if not row.accounting_account_id:
-                    mapped_id = resolve_received_accounting_account_id(
-                        db,
-                        identification_number,
-                        total_amount=float(item.get("total_amount") or 0),
-                        mapping=received_account_map,
-                    )
-                    if mapped_id:
-                        row.accounting_account_id = mapped_id
+                mapped_id = resolve_received_accounting_account_id(
+                    db,
+                    identification_number,
+                    total_amount=float(item.get("total_amount") or 0),
+                    mapping=received_account_map,
+                )
+                if mapped_id:
+                    row.accounting_account_id = mapped_id
         row.source = str(item.get("source") or source or "")[:40]
         try:
             row.raw_json = json.dumps(item.get("raw") or item, ensure_ascii=False, default=str)

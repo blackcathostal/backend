@@ -21,5 +21,33 @@
     "high_amount_threshold": 200000,
     "notes": "Comisión FNS; si total > 200000 va a Plataforma FNS",
     "active": true
+  },
+  {
+    "identification_number": "77.754.835-2",
+    "company_name": "BP GRAFICA SPA",
+    "accounting_account_code": "5413",
+    "notes": "Imprenta / publicidad",
+    "active": true
+  },
+  {
+    "identification_number": "78.557.710-8",
+    "company_name": "COMERCIALIZADORA Y DISTRIBUIDORA TEXTIL ANONIMA LIMITADA",
+    "accounting_account_code": "5107",
+    "notes": "Uniformes",
+    "active": true
+  },
+  {
+    "identification_number": "76.529.454-1",
+    "company_name": "IMPORTADORA ANDESLAND LIMITADA",
+    "accounting_account_code": "5107",
+    "notes": "Uniformes",
+    "active": true
+  },
+  {
+    "identification_number": "76.993.859-1",
+    "company_name": "IKEA",
+    "accounting_account_code": "1206",
+    "notes": "Compra de utensilios (activo fijo)",
+    "active": true
   }
 ]

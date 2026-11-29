@@ -160,7 +160,7 @@ def ensure_received_document_account_mappings_from_catalog(db: Session) -> int:
 
 
 def _backfill_received_accounts_from_map(db: Session) -> int:
-    """Assign mapped accounts to received docs that still have no accounting_account_id."""
+    """Assign mapped accounts to received docs for mapped supplier RUTs."""
     mapping = load_active_received_account_map(db)
     if not mapping:
         return 0
@@ -171,13 +171,13 @@ def _backfill_received_accounts_from_map(db: Session) -> int:
     updated = 0
     rows = (
         db.query(TaxDocuments)
-        .filter(
-            TaxDocuments.dte_version_id == int(received_id),
-            TaxDocuments.accounting_account_id.is_(None),
-        )
+        .filter(TaxDocuments.dte_version_id == int(received_id))
         .all()
     )
     for row in rows:
+        key = normalize_identification_number(row.identification_number)
+        if key not in mapping:
+            continue
         account_id = resolve_received_accounting_account_id(
             db,
             row.identification_number,
@@ -185,6 +185,8 @@ def _backfill_received_accounts_from_map(db: Session) -> int:
             mapping=mapping,
         )
         if not account_id:
+            continue
+        if int(row.accounting_account_id or 0) == int(account_id):
             continue
         row.accounting_account_id = int(account_id)
         updated += 1

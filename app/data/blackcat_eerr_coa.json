@@ -16,7 +16,7 @@
   {"code": "5104", "name": "Colación", "category": "Remuneraciones", "account_type": "gasto", "nature": "deudora", "sort_order": 40},
   {"code": "5105", "name": "Movilización", "category": "Remuneraciones", "account_type": "gasto", "nature": "deudora", "sort_order": 50},
   {"code": "5106", "name": "Beneficios Trabajador", "category": "Remuneraciones", "account_type": "gasto", "nature": "deudora", "sort_order": 60},
-  {"code": "5107", "name": "Uniformes", "category": "Remuneraciones", "account_type": "gasto", "nature": "deudora", "sort_order": 70},
+  {"code": "5107", "name": "Uniformes", "category": "Remuneraciones", "account_type": "gasto", "nature": "deudora", "sort_order": 70, "concept_labels": ["Uniformes", "Uniforme", "Textil", "Ropa laboral"]},
   {"code": "5108", "name": "Honorarios Apoyo", "category": "Remuneraciones", "account_type": "gasto", "nature": "deudora", "sort_order": 80},
   {"code": "5109", "name": "Honorarios Profesionales", "category": "Remuneraciones", "account_type": "gasto", "nature": "deudora", "sort_order": 90},
   {"code": "5110", "name": "Finiquitos", "category": "Remuneraciones", "account_type": "gasto", "nature": "deudora", "sort_order": 100},
@@ -63,7 +63,7 @@
   {"code": "5410", "name": "Servicio de Fotocopiadora", "category": "Servicios", "account_type": "gasto", "nature": "deudora", "sort_order": 100, "is_active": false, "concept_labels": []},
   {"code": "5411", "name": "Servicio Lavandería", "category": "Servicios", "account_type": "gasto", "nature": "deudora", "sort_order": 110, "concept_labels": ["Servicio Lavandería", "Lavandería servicio"]},
   {"code": "5412", "name": "Fotocopiadora", "category": "Servicios", "account_type": "gasto", "nature": "deudora", "sort_order": 120, "concept_labels": ["Fotocopiadora", "Servicio de Fotocopiadora", "Tecnologias de Información", "Tecnologias", "Tecnologías", "TI"]},
-  {"code": "5413", "name": "Imprenta Publicidad", "category": "Servicios", "account_type": "gasto", "nature": "deudora", "sort_order": 130, "concept_labels": ["Imprenta Publicidad", "Imprenta", "Publicidad"]},
+  {"code": "5413", "name": "Imprenta Publicidad", "category": "Servicios", "account_type": "gasto", "nature": "deudora", "sort_order": 130, "concept_labels": ["Imprenta Publicidad", "Imprenta", "Publicidad", "BP Grafica", "BP Gráfica", "Grafica"]},
   {"code": "5414", "name": "Plataforma Santander", "category": "Servicios", "account_type": "gasto", "nature": "deudora", "sort_order": 140, "concept_labels": ["Plataforma Santander", "Santander plataforma"]},
   {"code": "5418", "name": "Plataforma FNS", "category": "Servicios", "account_type": "gasto", "nature": "deudora", "sort_order": 150, "concept_labels": ["Plataforma FNS", "FNS plataforma"]},
   {"code": "5490", "name": "Otros gastos", "category": "Servicios", "account_type": "gasto", "nature": "deudora", "sort_order": 200, "concept_labels": ["Otros gastos", "Otros", "*"]},
@@ -74,5 +74,6 @@
   {"code": "1202", "name": "Compra Aire Acondicionado", "category": "Activo Fijo", "account_type": "activo", "nature": "deudora", "sort_order": 20, "concept_labels": ["Compra Aire Acondicionado", "Aire Acondicionado compra"]},
   {"code": "1203", "name": "Compra de Termos", "category": "Activo Fijo", "account_type": "activo", "nature": "deudora", "sort_order": 30, "concept_labels": ["Compra de Termos", "Compra Termos", "Termos compra", "Compra Termos y Bomba"]},
   {"code": "1204", "name": "Compra bomba de agua", "category": "Activo Fijo", "account_type": "activo", "nature": "deudora", "sort_order": 40, "concept_labels": ["Compra bomba de agua", "Compra Bomba de Agua", "Bomba de agua compra"]},
-  {"code": "1205", "name": "Compra frigobar", "category": "Activo Fijo", "account_type": "activo", "nature": "deudora", "sort_order": 50, "concept_labels": ["Compra frigobar", "Frigobar", "Compra Frigobar"]}
+  {"code": "1205", "name": "Compra frigobar", "category": "Activo Fijo", "account_type": "activo", "nature": "deudora", "sort_order": 50, "concept_labels": ["Compra frigobar", "Frigobar", "Compra Frigobar"]},
+  {"code": "1206", "name": "Compra de utensilios", "category": "Activo Fijo", "account_type": "activo", "nature": "deudora", "sort_order": 60, "concept_labels": ["Compra de utensilios", "Compra utensilios", "Utensilios", "IKEA"]}
 ]
