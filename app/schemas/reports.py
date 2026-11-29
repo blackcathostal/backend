@@ -74,8 +74,12 @@ class EerrConsolidatedOut(BaseModel):
     grand_tax: float = 0
     expense_section_title: str = "Egresos"
     expense_rows: list[EerrConsolidatedRow] = Field(default_factory=list)
+    # Per-month egresos netos (líquido), same formula as monthly EERR.
     column_expense_totals: dict[str, float] = Field(default_factory=dict)
+    # Per-month egresos brutos (with IVA where applicable).
+    column_expense_gross_totals: dict[str, float] = Field(default_factory=dict)
     expenses_total: float = 0
+    expenses_gross_total: float = 0
     # ROP = neto − egresos (same as monthly EERR).
     result_section_title: str = "ROP (Resultado Operacional)"
     column_result_totals: dict[str, float] = Field(default_factory=dict)

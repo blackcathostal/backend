@@ -1350,6 +1350,23 @@ def get_eerr_consolidated(
             report = _build_eerr_report_for_month(db, month, use_remote=False)
             monthly_reports[key] = _remap_report_categories(db, report)
             missing_periods.append(key)
+        # Keep egresos / ROP aligned with monthly EERR (bruto + líquido), even if
+        # the official income snapshot was saved before that change.
+        live_expenses = _expense_rows_for_period(
+            db,
+            period_key=key,
+            date_from=month,
+            date_to=_month_end(month),
+            use_remote=False,
+        )
+        expenses_total = float(sum(float(row.total or 0) for row in live_expenses))
+        monthly_reports[key].expense_rows = live_expenses
+        monthly_reports[key].expense_section_title = "Egresos"
+        monthly_reports[key].expenses_total = expenses_total
+        monthly_reports[key].result_section_title = "ROP (Resultado Operacional)"
+        monthly_reports[key].result_total = float(
+            float(monthly_reports[key].grand_net or 0) - expenses_total
+        )
         # Older snapshots may lack fixed-asset rows; always refresh from live CoA.
         live_fixed = _fixed_asset_rows_for_period(
             db,
@@ -1377,6 +1394,12 @@ def get_eerr_consolidated(
     column_expense_totals = {
         key: float(monthly_reports[key].expenses_total) for key in period_keys
     }
+    column_expense_gross_totals = {
+        key: float(
+            sum(float(getattr(row, "gross", 0) or row.total or 0) for row in monthly_reports[key].expense_rows)
+        )
+        for key in period_keys
+    }
     column_result_totals = {
         key: float(monthly_reports[key].result_total) for key in period_keys
     }
@@ -1397,7 +1420,9 @@ def get_eerr_consolidated(
         expense_section_title="Egresos",
         expense_rows=expense_rows,
         column_expense_totals=column_expense_totals,
+        column_expense_gross_totals=column_expense_gross_totals,
         expenses_total=float(sum(column_expense_totals.values())),
+        expenses_gross_total=float(sum(column_expense_gross_totals.values())),
         result_section_title="ROP (Resultado Operacional)",
         column_result_totals=column_result_totals,
         result_total=float(sum(column_result_totals.values())),
