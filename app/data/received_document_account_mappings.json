@@ -49,5 +49,19 @@
     "accounting_account_code": "1206",
     "notes": "Compra de utensilios (activo fijo)",
     "active": true
+  },
+  {
+    "identification_number": "77.556.200-5",
+    "company_name": "COMPUTACION CONSTANZA SOFIA LTDA",
+    "accounting_account_code": "5313",
+    "notes": "Internet y comunicaciones",
+    "active": true
+  },
+  {
+    "identification_number": "12.665.840-0",
+    "company_name": "PATRICIO ALBERTO VILLACURA FLORES",
+    "accounting_account_code": "5419",
+    "notes": "Alimentación Casino Externo",
+    "active": true
   }
 ]
