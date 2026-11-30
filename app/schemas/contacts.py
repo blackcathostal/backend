@@ -27,3 +27,16 @@ class ContactsOut(BaseModel):
     created_at: datetime | None = None
 
     model_config = {"from_attributes": True}
+
+
+class ContactsBulkImportError(BaseModel):
+    row_number: int
+    email: str = ""
+    detail: str
+
+
+class ContactsBulkImportOut(BaseModel):
+    created: int = 0
+    updated: int = 0
+    skipped: int = 0
+    errors: list[ContactsBulkImportError] = []
