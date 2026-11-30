@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import calendar
 import json
 import logging
+import re
+from datetime import date
 from pathlib import Path
 
 from sqlalchemy.orm import Session, joinedload
@@ -18,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 CATALOG_PATH = BASE_DIR / "app" / "data" / "issued_document_account_mappings.json"
+_PERIOD_KEY_RE = re.compile(r"^(\d{2})-(\d{4})$")
 
 
 def _load_catalog_rows() -> list[dict]:
@@ -147,7 +151,105 @@ def ensure_issued_document_account_mappings_from_catalog(db: Session) -> int:
         db.commit()
 
     changed += _apply_issued_accounts_from_map(db)
+    changed += apply_issued_folio_period_overrides(db)
     return changed
+
+
+def parse_period_key(period_key: str | None) -> date | None:
+    """Parse MM-YYYY into the last calendar day of that month."""
+    text = str(period_key or "").strip()
+    match = _PERIOD_KEY_RE.match(text)
+    if not match:
+        return None
+    month = int(match.group(1))
+    year = int(match.group(2))
+    if month < 1 or month > 12:
+        return None
+    last_day = calendar.monthrange(year, month)[1]
+    return date(year, month, last_day)
+
+
+def period_key_from_date(day: date | None) -> str:
+    if day is None:
+        return ""
+    return f"{day.month:02d}-{day.year}"
+
+
+def load_folio_period_keys() -> dict[str, dict[str, str]]:
+    """Customer RUT → {folio → MM-YYYY} from catalog (EERR attribution overrides)."""
+    out: dict[str, dict[str, str]] = {}
+    for item in _load_catalog_rows():
+        if not bool(item.get("active", True)):
+            continue
+        key = normalize_identification_number(item.get("identification_number"))
+        raw = item.get("folio_period_keys")
+        if not key or not isinstance(raw, dict) or not raw:
+            continue
+        folio_periods: dict[str, str] = {}
+        for folio_raw, period_raw in raw.items():
+            folio = str(folio_raw or "").strip()
+            period = str(period_raw or "").strip()
+            if not folio or parse_period_key(period) is None:
+                continue
+            folio_periods[folio] = period
+        if folio_periods:
+            out[key] = folio_periods
+    return out
+
+
+def resolve_issued_period_override(
+    identification_number: str | None,
+    folio: str | None,
+    *,
+    folio_period_keys: dict[str, dict[str, str]] | None = None,
+) -> tuple[str, date] | None:
+    """
+    Return (period_key, issued_at) when catalog forces a folio into another month.
+    issued_at is the last day of that month so EERR month filters still work.
+    """
+    key = normalize_identification_number(identification_number)
+    folio_key = str(folio or "").strip()
+    if not key or not folio_key:
+        return None
+    table = folio_period_keys if folio_period_keys is not None else load_folio_period_keys()
+    period = (table.get(key) or {}).get(folio_key)
+    day = parse_period_key(period)
+    if not period or day is None:
+        return None
+    return period, day
+
+
+def apply_issued_folio_period_overrides(db: Session) -> int:
+    """Stamp catalog folio→period overrides onto matching issued tax documents."""
+    folio_periods = load_folio_period_keys()
+    if not folio_periods:
+        return 0
+    issued_id = dte_catalog.version_id_by_code(db, dte_catalog.VERSION_CODE_ISSUED)
+    if issued_id is None:
+        return 0
+    updated = 0
+    rows = (
+        db.query(TaxDocuments)
+        .filter(TaxDocuments.dte_version_id == int(issued_id))
+        .all()
+    )
+    for row in rows:
+        override = resolve_issued_period_override(
+            row.identification_number,
+            row.folio,
+            folio_period_keys=folio_periods,
+        )
+        if override is None:
+            continue
+        period_key, issued_at = override
+        if row.period == period_key and row.issued_at == issued_at:
+            continue
+        row.period = period_key
+        row.issued_at = issued_at
+        updated += 1
+    if updated:
+        db.commit()
+    return updated
 
 
 def _folio_account_ids_from_catalog(db: Session) -> dict[str, dict[str, int]]:

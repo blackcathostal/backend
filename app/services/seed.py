@@ -681,6 +681,9 @@ def seed_database(db: Session) -> None:
     ensure_default_terms(db)
     try:
         from app.services.accounting_concept_map import ensure_concept_labels_from_coa
+        from app.services.manual_issued_parking_transfers import (
+            ensure_manual_issued_parking_transfers,
+        )
         from app.services.manual_received_boletas import ensure_manual_received_boletas
         from app.services.received_document_account_map import (
             ensure_received_document_account_mappings_from_catalog,
@@ -689,6 +692,7 @@ def seed_database(db: Session) -> None:
         ensure_concept_labels_from_coa(db)
         ensure_received_document_account_mappings_from_catalog(db)
         ensure_manual_received_boletas(db)
+        ensure_manual_issued_parking_transfers(db)
         from app.api.tax_documents import _mark_received_through_cutoff_paid
 
         _mark_received_through_cutoff_paid(db)

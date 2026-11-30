@@ -3,14 +3,26 @@
     "identification_number": "78.230.020-2",
     "company_name": "IPLACEX S.A.",
     "accounting_account_code": "4101",
-    "high_amount_account_code": "4103",
-    "high_amount_threshold": 1000000,
     "folio_account_codes": {
-      "326": "4101",
-      "331": "4101",
-      "426": "4101"
+      "291": "4103",
+      "307": "4103",
+      "309": "4103",
+      "325": "4103",
+      "348": "4103",
+      "349": "4103",
+      "352": "4103",
+      "370": "4103",
+      "404": "4103",
+      "412": "4103",
+      "424": "4103",
+      "444": "4103",
+      "467": "4103",
+      "486": "4103"
     },
-    "notes": "Iplacex: total < 1M Hospedaje; >= 1M Estacionamiento; folios 326/331/426 force Hospedaje",
+    "folio_period_keys": {
+      "348": "02-2026"
+    },
+    "notes": "Iplacex default Hospedaje; listed folios Estacionamiento; folio 348 attributed to Feb 2026",
     "active": true
   }
 ]

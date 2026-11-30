@@ -43,11 +43,16 @@ from app.services.billing_portal_web import BillingPortalError, BillingPortalWeb
 from app.services.accounting_classify import classify_document
 from app.services.tax_documents_fetch import TaxDocumentsFetchClient, _split_cl_iva
 from app.services.extranet_web_client import ExtranetWebError
+from app.services.manual_issued_parking_transfers import (
+    ensure_manual_issued_parking_transfers,
+)
 from app.services.manual_received_boletas import ensure_manual_received_boletas
 from app.services.issued_document_account_map import (
     ensure_issued_document_account_mappings_from_catalog,
     load_active_issued_account_map,
+    load_folio_period_keys,
     resolve_issued_accounting_account_id,
+    resolve_issued_period_override,
 )
 from app.services.received_document_account_map import (
     ensure_received_document_account_mappings_from_catalog,
@@ -834,6 +839,7 @@ def _upsert_docs(
         ensure_concept_labels_from_coa(db)
         ensure_received_document_account_mappings_from_catalog(db)
     issued_account_map = load_active_issued_account_map(db) if issued_id else {}
+    issued_folio_period_keys = load_folio_period_keys() if issued_id else {}
     received_account_map = (
         load_active_received_account_map(db) if received_id else {}
     )
@@ -882,6 +888,14 @@ def _upsert_docs(
         # tax_documents.identification_number is VARCHAR(80); keep in sync with customers.
         identification_number = str(identification_number or "").strip()[:80]
         folio = str(folio or "").strip()[:40]
+        if version_id == issued_id:
+            period_override = resolve_issued_period_override(
+                identification_number,
+                folio,
+                folio_period_keys=issued_folio_period_keys,
+            )
+            if period_override is not None:
+                period, issued_at = period_override
 
         # Keep classify_document compatible during transition
         classify_payload = {
@@ -1382,6 +1396,7 @@ def list_issued(
 ) -> TaxDocumentListResult:
     start, end = _default_range()
     version_id = dte_catalog.version_id_from_raw(db, dte_catalog.VERSION_CODE_ISSUED)
+    ensure_manual_issued_parking_transfers(db)
     return _list_version(
         db,
         dte_version_id=version_id,
@@ -2046,6 +2061,13 @@ async def refresh_tax_documents(
                 note = (
                     f"Se marcó Imputada Pagada en {portal_paid} factura(s) "
                     "de facturacion.cl hasta octubre."
+                )
+                warning = f"{warning} · {note}" if warning else note
+            parking_seeded = ensure_manual_issued_parking_transfers(db)
+            if parking_seeded:
+                note = (
+                    f"Se cargaron/actualizaron {parking_seeded} transferencia(s) "
+                    "manuales de estacionamiento."
                 )
                 warning = f"{warning} · {note}" if warning else note
         if received_id is not None and int(version_id) == int(received_id):

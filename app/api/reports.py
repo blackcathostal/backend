@@ -54,6 +54,9 @@ from app.api.tax_documents import (
     _mark_received_through_cutoff_paid,
 )
 from app.services.extranet_web_client import ExtranetWebError
+from app.services.manual_issued_parking_transfers import (
+    ensure_manual_issued_parking_transfers,
+)
 from app.services.manual_received_boletas import (
     ensure_manual_received_boletas,
     is_retired_manual_seed,
@@ -1067,6 +1070,7 @@ def get_eerr_report(
     ensure_concept_labels_from_coa(db)
     ensure_received_document_account_mappings_from_catalog(db)
     ensure_manual_received_boletas(db)
+    ensure_manual_issued_parking_transfers(db)
     _backfill_unassigned_received_to_other_expenses(db, year=month_start.year)
     _mark_received_through_cutoff_paid(db)
     report = _remap_report_categories(
@@ -1366,6 +1370,7 @@ def get_eerr_consolidated(
     ensure_concept_labels_from_coa(db)
     ensure_received_document_account_mappings_from_catalog(db)
     ensure_manual_received_boletas(db)
+    ensure_manual_issued_parking_transfers(db)
     _backfill_unassigned_received_to_other_expenses(db, year=start.year)
     _mark_received_through_cutoff_paid(db)
 

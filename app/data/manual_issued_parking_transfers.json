@@ -1,0 +1,24 @@
+{
+  "identification_number": "76.410.300-1",
+  "company_name": "Transferencias Estacionamiento",
+  "accounting_account_code": "4103",
+  "folio_prefix": "4103T",
+  "dte_type_code": "39",
+  "year": 2026,
+  "force_paid": true,
+  "active": true,
+  "transfers": [
+    {"month": 1, "index": 1, "total_amount": 120000},
+    {"month": 1, "index": 2, "total_amount": 50000},
+    {"month": 1, "index": 3, "total_amount": 160000},
+    {"month": 3, "index": 1, "total_amount": 173340},
+    {"month": 4, "index": 1, "total_amount": 220000},
+    {"month": 5, "index": 1, "total_amount": 90000},
+    {"month": 6, "index": 1, "total_amount": 130000},
+    {"month": 7, "index": 1, "total_amount": 60000},
+    {"month": 8, "index": 1, "total_amount": 180000},
+    {"month": 9, "index": 1, "total_amount": 240000},
+    {"month": 10, "index": 1, "total_amount": 240000},
+    {"month": 11, "index": 1, "total_amount": 240000}
+  ]
+}
