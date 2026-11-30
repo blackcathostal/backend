@@ -284,7 +284,8 @@ def _expense_rows_for_period(
 ) -> list[EerrAccountRow]:
     """
     Egresos for ROP: active gasto accounts (DB only).
-    Remuneraciones ← hr_period_amounts (bruto = líquido);
+    Remuneraciones ← hr_period_amounts (bruto = líquido) plus recibidas on the
+    same account (e.g. Uniformes bought by invoice);
     OTA commissions ← commission_period_amounts (downloaded on Actualizar Recibidas);
     other categories ← recibidas Imputada Pagada.
     Servicios / Mantenimiento / Materiales / Comisiones expose bruto + líquido;
@@ -305,9 +306,10 @@ def _expense_rows_for_period(
         account_id = int(account.id)
         recv_gross, recv_liquid = received_amounts.get(account_id, (0.0, 0.0))
         if _normalize_category_key(category) == "remuneraciones":
-            amount = float(hr_amounts.get(account_id, 0.0))
-            gross = amount
-            liquid = amount
+            hr_amount = float(hr_amounts.get(account_id, 0.0))
+            # Payroll from HR; invoice purchases under Remuneraciones (Uniformes, etc.).
+            gross = hr_amount + float(recv_gross)
+            liquid = hr_amount + float(recv_liquid)
         elif account_id in commission_amounts and abs(
             float(commission_amounts.get(account_id, 0.0))
         ) > 0.5:
@@ -393,10 +395,14 @@ def _issued_totals_by_account_id(
     """
     Σ issued docs by assigned accounting account for the month.
 
+    Only Imputada Pagada counts in EERR income (unpaid issued stay out).
     When exclude_invoice_types=True, skip 33/34/61 so EERR income rows use
     Cobros/Track lines and Facturado stays a separate KPI (no double count).
     """
     issued_id = _issued_version_id(db)
+    paid_id = dte_catalog.paid_status_id(db)
+    if issued_id is None or paid_id is None:
+        return {}
     invoice_type_ids = set(_invoice_type_ids(db)) if exclude_invoice_types else set()
     rows = (
         db.query(
@@ -406,6 +412,7 @@ def _issued_totals_by_account_id(
         )
         .filter(
             TaxDocuments.dte_version_id == issued_id,
+            TaxDocuments.status_id == int(paid_id),
             TaxDocuments.accounting_account_id.isnot(None),
             TaxDocuments.issued_at.isnot(None),
             TaxDocuments.issued_at >= date_from,
@@ -522,11 +529,15 @@ def _unassigned_issued_total(
 ) -> float:
     """Σ issued docs still without accounting_account_id (NC negative)."""
     issued_id = _issued_version_id(db)
+    paid_id = dte_catalog.paid_status_id(db)
+    if issued_id is None or paid_id is None:
+        return 0.0
     invoice_type_ids = set(_invoice_type_ids(db)) if exclude_invoice_types else set()
     rows = (
         db.query(TaxDocuments.dte_type_id, TaxDocuments.total_amount)
         .filter(
             TaxDocuments.dte_version_id == issued_id,
+            TaxDocuments.status_id == int(paid_id),
             TaxDocuments.accounting_account_id.is_(None),
             TaxDocuments.issued_at.isnot(None),
             TaxDocuments.issued_at >= date_from,
@@ -720,6 +731,7 @@ def _issued_tax_document_lines(
     invoice_only: bool = False,
     unassigned_only: bool = False,
     exclude_invoice_types: bool = False,
+    paid_only: bool = False,
 ) -> list[dict]:
     """Detail lines from issued tax_documents (includes facturas from facturacion.cl)."""
     issued_id = _issued_version_id(db)
@@ -733,6 +745,11 @@ def _issued_tax_document_lines(
             TaxDocuments.issued_at <= date_to,
         )
     )
+    if paid_only:
+        paid_id = dte_catalog.paid_status_id(db)
+        if paid_id is None:
+            return []
+        query = query.filter(TaxDocuments.status_id == int(paid_id))
     if unassigned_only:
         query = query.filter(TaxDocuments.accounting_account_id.is_(None))
     elif account_id is not None:
@@ -1180,8 +1197,9 @@ def get_eerr_detail(
                     int(resolved_id), 0.0
                 )
             )
+            raw_lines = []
             if abs(hr_amount) > 0.5:
-                raw_lines = [
+                raw_lines.append(
                     {
                         "issued_at": None,
                         "folio": "",
@@ -1191,7 +1209,15 @@ def get_eerr_detail(
                         "concept": "Remuneraciones del periodo",
                         "amount": hr_amount,
                     }
-                ]
+                )
+            raw_lines.extend(
+                _received_tax_document_lines(
+                    db,
+                    date_from=month_start,
+                    date_to=month_finish,
+                    account_id=int(resolved_id),
+                )
+            )
         elif "comision" in cat_norm and resolved_id is not None:
             # Downloaded FNS commissions (Actualizar Recibidas) — DB only.
             raw_lines = load_commission_detail_lines(
@@ -1236,6 +1262,7 @@ def get_eerr_detail(
             account_id=int(resolved_id) if resolved_id is not None else None,
             invoice_only=False,
             exclude_invoice_types=False,
+            paid_only=True,
         )
     elif kind == "unclassified":
         raw_lines = _issued_tax_document_lines(
@@ -1245,6 +1272,7 @@ def get_eerr_detail(
             invoice_only=False,
             unassigned_only=True,
             exclude_invoice_types=False,
+            paid_only=True,
         )
     elif kind in {"pending", "collected"}:
         # DB only — Cobros + portal invoices.
