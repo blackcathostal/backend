@@ -6,8 +6,6 @@ import io
 import re
 from typing import Any
 
-from openpyxl import Workbook, load_workbook
-
 # Spanish headers shown to users; English aliases accepted on import.
 HEADER_ALIASES: dict[str, tuple[str, ...]] = {
     "full_name": ("nombre", "full_name", "name", "nombre completo"),
@@ -23,6 +21,16 @@ SAMPLE_ROWS: tuple[tuple[str, str, str, str], ...] = (
 )
 
 
+def _load_openpyxl():
+    try:
+        from openpyxl import Workbook, load_workbook
+    except ImportError as exc:
+        raise RuntimeError(
+            "Falta openpyxl en el servidor. Ejecuta: pip install openpyxl==3.1.5"
+        ) from exc
+    return Workbook, load_workbook
+
+
 def _normalize_header(value: object) -> str:
     text = str(value or "").strip().lower()
     text = text.replace("_", " ")
@@ -32,6 +40,7 @@ def _normalize_header(value: object) -> str:
 
 def build_contacts_bulk_template() -> bytes:
     """Return an .xlsx sample matching the bulk-import columns."""
+    Workbook, _ = _load_openpyxl()
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "Destinatarios"
@@ -77,6 +86,7 @@ def parse_contacts_bulk_workbook(content: bytes) -> list[dict[str, Any]]:
 
     Each item: {row_number, full_name, email, group_name, is_active, error?}
     """
+    _, load_workbook = _load_openpyxl()
     try:
         workbook = load_workbook(io.BytesIO(content), data_only=True, read_only=True)
     except Exception as exc:  # noqa: BLE001 — surface as import error
