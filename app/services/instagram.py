@@ -1,4 +1,4 @@
-﻿"""Instagram Graph API: OAuth, inbox store, comments/DMs, auto-reply pipeline."""
+"""Instagram Graph API: OAuth, inbox store, comments/DMs, auto-reply pipeline."""
 
 from __future__ import annotations
 
@@ -2538,6 +2538,12 @@ def _parse_iso(stamp: str | None) -> datetime | None:
         return None
 
 
+def _is_media_only_inbound(text: object) -> bool:
+    """True when the bubble is photo/video/file with no guest text."""
+    value = str(text or "").strip()
+    return not value or value == "[archivo]"
+
+
 def _pending_message_burst(item: dict[str, Any]) -> list[dict[str, Any]]:
     """Inbound pending bubbles in this DM that belong to the current typing burst."""
     if item.get("type") != "message":
@@ -2561,14 +2567,15 @@ def _pending_message_burst(item: dict[str, Any]) -> list[dict[str, Any]]:
         if row.get("status") not in {"pending", "batched"}:
             continue
         text = str(row.get("text") or "").strip()
-        if not text or text == "[archivo]":
+        if _is_media_only_inbound(text):
             continue
         stamp = _parse_iso(row.get("created_at"))
         if last_out and stamp and stamp <= last_out:
             continue
         burst.append(row)
     if not burst:
-        return [item] if item.get("status") == "pending" else []
+        # Media-only bubbles (photo/video) must not wake DeepSeek.
+        return []
     burst.sort(key=lambda row: str(row.get("created_at") or ""))
     # Keep messages that arrived close together (same burst), drop older pending leftovers.
     window_sec = AUTO_REPLY_DEBOUNCE_SECONDS * 4
@@ -2914,12 +2921,26 @@ async def _run_auto_reply_locked(item_id: str) -> dict[str, Any]:
     burst = _pending_message_burst(item)
     if not burst:
         item["status"] = "skipped"
-        item["escalation_reason"] = "no_pending_burst"
+        item["escalation_reason"] = (
+            "media_only"
+            if _is_media_only_inbound(item.get("text"))
+            else "no_pending_burst"
+        )
         item["updated_at"] = _now_iso()
         return upsert_inbox_item(item)
 
     latest = burst[-1]
     inbound = _combined_burst_text(burst) or str(latest.get("text") or "")
+    if _is_media_only_inbound(inbound):
+        for row in burst:
+            row["status"] = "skipped"
+            row["escalation_reason"] = "media_only"
+            row["updated_at"] = _now_iso()
+            upsert_inbox_item(row)
+        latest["status"] = "skipped"
+        latest["escalation_reason"] = "media_only"
+        latest["updated_at"] = _now_iso()
+        return upsert_inbox_item(latest)
     burst_texts = {str(row.get("text") or "").strip() for row in burst if str(row.get("text") or "").strip()}
 
     # Never answer our own public bubbles (Mentions poll can re-ingest them).
@@ -3475,9 +3496,19 @@ async def _store_dm_event(event: dict[str, Any]) -> dict[str, Any] | None:
     if username and not item.get("peer_username"):
         item["peer_username"] = username
         changed = True
+    # Photo/video-only: store for the thread UI, never wake DeepSeek.
+    if _is_media_only_inbound(text) and item.get("status") == "pending":
+        item["status"] = "skipped"
+        item["escalation_reason"] = "media_only"
+        item["updated_at"] = _now_iso()
+        changed = True
     if changed:
         item = upsert_inbox_item(item)
-    if auto_reply_enabled() and item.get("status") == "pending":
+    if (
+        auto_reply_enabled()
+        and item.get("status") == "pending"
+        and not _is_media_only_inbound(item.get("text"))
+    ):
         # Do not reply on every bubble; wait for the guest to finish typing.
         await schedule_auto_reply(item["id"])
     return item
