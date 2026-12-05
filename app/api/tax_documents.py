@@ -188,6 +188,88 @@ def _is_real_rut(value: object) -> bool:
     )
 
 
+def _issued_folio_keeper(siblings: list[TaxDocuments]) -> TaxDocuments:
+    """Prefer real RUT, then oldest row — one issued folio must not split across ids."""
+    if not siblings:
+        raise ValueError("siblings required")
+    real = [row for row in siblings if _is_real_rut(row.identification_number)]
+    pool = real or siblings
+    return min(pool, key=lambda row: (row.id or 0))
+
+
+def _purge_issued_folio_duplicates(
+    db: Session,
+    siblings: list[TaxDocuments],
+    *,
+    keep: TaxDocuments,
+) -> None:
+    """Delete extra issued rows that share type+version+folio with the keeper."""
+    keep_id = int(keep.id or 0)
+    for sibling in siblings:
+        if int(sibling.id or 0) == keep_id:
+            continue
+        db.delete(sibling)
+    db.flush()
+
+
+def _find_issued_row_for_upsert(
+    db: Session,
+    *,
+    version_id: int,
+    type_id: int | None,
+    folio: str,
+    identification_number: str,
+) -> TaxDocuments | None:
+    """
+    Resolve the issued row to update.
+
+    Exact (folio + identification) first. If missing, collapse any same
+    type+version+folio siblings into one keeper so re-import cannot duplicate
+    when the customer key changes (generic RUT ↔ name:… ↔ real RUT).
+    """
+    row = (
+        db.query(TaxDocuments)
+        .filter(
+            TaxDocuments.dte_version_id == version_id,
+            TaxDocuments.dte_type_id == type_id,
+            TaxDocuments.folio == folio,
+            TaxDocuments.identification_number == identification_number,
+        )
+        .first()
+    )
+    if row is not None or not folio:
+        if row is not None:
+            siblings = (
+                db.query(TaxDocuments)
+                .filter(
+                    TaxDocuments.dte_version_id == version_id,
+                    TaxDocuments.dte_type_id == type_id,
+                    TaxDocuments.folio == folio,
+                )
+                .all()
+            )
+            if len(siblings) > 1:
+                keep = _issued_folio_keeper(siblings)
+                _purge_issued_folio_duplicates(db, siblings, keep=keep)
+                return keep
+        return row
+
+    siblings = (
+        db.query(TaxDocuments)
+        .filter(
+            TaxDocuments.dte_version_id == version_id,
+            TaxDocuments.dte_type_id == type_id,
+            TaxDocuments.folio == folio,
+        )
+        .all()
+    )
+    if not siblings:
+        return None
+    keep = _issued_folio_keeper(siblings)
+    _purge_issued_folio_duplicates(db, siblings, keep=keep)
+    return keep
+
+
 def _merge_issued_with_billing_portal(
     fns_docs: list[dict],
     portal_docs: list[dict],
@@ -910,39 +992,25 @@ def _upsert_docs(
         else:
             class_info = {"pms_class": "—", "pms_ref": ""}
 
-        row = (
-            db.query(TaxDocuments)
-            .filter(
-                TaxDocuments.dte_version_id == version_id,
-                TaxDocuments.dte_type_id == type_id,
-                TaxDocuments.folio == folio,
-                TaxDocuments.identification_number == identification_number,
+        if version_id == issued_id:
+            # Issued: one folio per type — never insert a second row when RUT/name key drifts.
+            row = _find_issued_row_for_upsert(
+                db,
+                version_id=version_id,
+                type_id=type_id,
+                folio=folio,
+                identification_number=identification_number,
             )
-            .first()
-        )
-        # Re-Actualizar: upgrade name:/empty placeholders when portal/FNS now has a real RUT.
-        if (
-            row is None
-            and version_id == issued_id
-            and folio
-            and _is_real_rut(identification_number)
-        ):
-            candidates = (
+        else:
+            row = (
                 db.query(TaxDocuments)
                 .filter(
                     TaxDocuments.dte_version_id == version_id,
                     TaxDocuments.dte_type_id == type_id,
                     TaxDocuments.folio == folio,
+                    TaxDocuments.identification_number == identification_number,
                 )
-                .all()
-            )
-            row = next(
-                (
-                    candidate
-                    for candidate in candidates
-                    if _is_placeholder_identification(candidate.identification_number)
-                ),
-                None,
+                .first()
             )
         payment_status_id = dte_catalog.status_id_from_payment_code(
             db, item.get("payment_status_code")
