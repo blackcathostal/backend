@@ -111,6 +111,10 @@ class Settings(BaseSettings):
     meta_webhook_verify_token: str = "blackcat-ig-verify"
     graph_api_version: str = "v21.0"
     instagram_auto_reply_enabled: bool = True
+    # Hold bot replies when a DM guest exceeds this follower count; email staff.
+    instagram_influencer_min_followers: int = 20000
+    instagram_influencer_notify_email: str = "aaballay@blackcathostal.com"
+    admin_public_url: str = "https://admin.blackcathostal.com"
     deepseek_api_key: str = ""
     deepseek_base_url: str = "https://api.deepseek.com"
     deepseek_model: str = "deepseek-v4-flash"

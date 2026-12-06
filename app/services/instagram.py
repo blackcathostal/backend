@@ -31,6 +31,11 @@ INBOX_FILE = settings.uploads_dir / "cache" / "instagram_inbox.json"
 AUTO_REPLY_FILE = settings.uploads_dir / "cache" / "deepseek_auto_reply.json"
 MEDIA_COMMENT_COUNTS_FILE = settings.uploads_dir / "cache" / "instagram_media_comment_counts.json"
 MENTION_WATCH_FILE = settings.uploads_dir / "cache" / "instagram_mention_watch.json"
+# One-shot staff alerts for high-follower DM guests (author_id → ISO timestamp).
+INFLUENCER_ALERTS_FILE = (
+    settings.uploads_dir / "cache" / "instagram_influencer_alerts.json"
+)
+HIGH_FOLLOWER_ESCALATION = "high_follower_influencer"
 _inbox_lock = threading.Lock()
 _inbox_cache: dict[str, Any] | None = None
 # Guests type in bursts ("hola" / "si" / "estoy interesado"). Wait after the last
@@ -338,6 +343,7 @@ def _page_row(item: dict[str, Any], *, message_count: int = 1, peer_username: st
         "created_at": item.get("created_at"),
         "status": item.get("status"),
         "escalation_reason": item.get("escalation_reason"),
+        "follower_count": item.get("follower_count"),
         "message_count": message_count,
     }
 
@@ -2918,6 +2924,16 @@ async def _run_auto_reply_locked(item_id: str) -> dict[str, Any]:
         item["updated_at"] = _now_iso()
         return upsert_inbox_item(item)
 
+    # High-reach DMs: never auto-reply; staff gets an email for collab review.
+    if str(item.get("type") or "") == "message":
+        if item.get("escalation_reason") == HIGH_FOLLOWER_ESCALATION:
+            item["status"] = "needs_human"
+            item["updated_at"] = _now_iso()
+            return upsert_inbox_item(item)
+        held = await _hold_if_high_follower_dm(item)
+        if held is not None:
+            return held
+
     burst = _pending_message_burst(item)
     if not burst:
         item["status"] = "skipped"
@@ -3382,23 +3398,336 @@ def _known_username(author_id: str) -> str | None:
     return None
 
 
-async def _instagram_username(author_id: str) -> str | None:
-    known = _known_username(author_id)
-    if known:
-        return known
+def _known_follower_count(author_id: str) -> int | None:
+    aid = str(author_id or "").strip()
+    if not aid:
+        return None
+    for item in list_inbox():
+        if str(item.get("author_id") or "") != aid:
+            continue
+        raw = item.get("follower_count")
+        if raw is None or raw == "":
+            continue
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _load_influencer_alerts() -> dict[str, str]:
+    try:
+        if not INFLUENCER_ALERTS_FILE.exists():
+            return {}
+        data = json.loads(INFLUENCER_ALERTS_FILE.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return {
+                str(key): str(value)
+                for key, value in data.items()
+                if str(key).strip() and str(value).strip()
+            }
+    except Exception:  # noqa: BLE001
+        logger.exception("Could not load influencer alert cache")
+    return {}
+
+
+def _save_influencer_alerts(data: dict[str, str]) -> None:
+    try:
+        INFLUENCER_ALERTS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        INFLUENCER_ALERTS_FILE.write_text(
+            json.dumps(data, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("Could not save influencer alert cache")
+
+
+def _influencer_alert_already_sent(author_id: str) -> bool:
+    return str(author_id or "").strip() in _load_influencer_alerts()
+
+
+def _mark_influencer_alert_sent(author_id: str) -> None:
+    aid = str(author_id or "").strip()
+    if not aid:
+        return
+    data = _load_influencer_alerts()
+    data[aid] = _now_iso()
+    _save_influencer_alerts(data)
+
+
+def _influencer_min_followers() -> int:
+    try:
+        return max(0, int(settings.instagram_influencer_min_followers or 0))
+    except (TypeError, ValueError):
+        return 20000
+
+
+def _is_high_follower_count(follower_count: int | None) -> bool:
+    if follower_count is None:
+        return False
+    return int(follower_count) >= _influencer_min_followers()
+
+
+def _pick_mail_account_for_alert():
+    from app.models.mail_accounts import MailAccounts
+
+    db = SessionLocal()
+    try:
+        accounts = (
+            db.query(MailAccounts)
+            .filter(MailAccounts.is_active.is_(True))
+            .order_by(MailAccounts.is_default.desc(), MailAccounts.id.asc())
+            .all()
+        )
+        if not accounts:
+            return None
+        for account in accounts:
+            email = (account.email or "").lower()
+            if "reservas" in email or "blackcathostal" in email:
+                return account
+        return accounts[0]
+    finally:
+        db.close()
+
+
+def _notify_high_follower_influencer(
+    *,
+    item: dict[str, Any],
+    follower_count: int,
+    username: str | None,
+    display_name: str | None,
+    inbound_text: str,
+) -> bool:
+    """Email staff once per guest; returns True when a mail was sent."""
+    from html import escape
+
+    from app.services.mailer import MailSendError, send_html_email
+
+    author_id = str(item.get("author_id") or item.get("peer_id") or "").strip()
+    if not author_id:
+        return False
+    if _influencer_alert_already_sent(author_id):
+        return False
+
+    to_email = str(settings.instagram_influencer_notify_email or "").strip()
+    if not to_email:
+        logger.warning("Influencer alert skipped: notify email empty")
+        return False
+
+    account = _pick_mail_account_for_alert()
+    if not account:
+        logger.warning("Influencer alert skipped: no active SMTP mail account")
+        return False
+
+    handle = str(username or item.get("author_username") or item.get("peer_username") or "").strip().lstrip("@")
+    name = str(display_name or "").strip()
+    message = str(inbound_text or item.get("text") or "").strip()
+    if len(message) > 600:
+        message = message[:597].rstrip() + "..."
+    item_id = str(item.get("id") or "").strip()
+    admin_base = str(settings.admin_public_url or "https://admin.blackcathostal.com").rstrip("/")
+    thread_url = f"{admin_base}/communications/instagram/{item_id}" if item_id else admin_base
+    profile_url = f"https://www.instagram.com/{handle}/" if handle else ""
+    threshold = _influencer_min_followers()
+
+    def _clp_int(value: int) -> str:
+        return f"{int(value):,}".replace(",", ".")
+
+    subject = (
+        f"[Black Cat Hostal] Instagram · @{handle or 'perfil'} "
+        f"({_clp_int(follower_count)} seguidores) — posible colaboración"
+    )
+    safe_handle = escape(handle or "sin usuario")
+    safe_name = escape(name or "—")
+    safe_message = escape(message or "(sin texto)").replace("\n", "<br />")
+    safe_url = escape(thread_url)
+    profile_link = (
+        f' · <a href="{escape(profile_url)}">Ver perfil en Instagram</a>'
+        if profile_url
+        else ""
+    )
+    followers_label = _clp_int(follower_count)
+    threshold_label = _clp_int(threshold)
+
+    html_body = f"""
+<div style="font-family:Segoe UI,Arial,sans-serif;font-size:15px;line-height:1.5;color:#1a1a1a;">
+  <p>Hola,</p>
+  <p>
+    Una persona escribió por Instagram Direct al hostal y su perfil supera el umbral
+    de <strong>{threshold_label} seguidores</strong> configurado para revisión manual
+    de colaboraciones.
+  </p>
+  <p>El bot <strong>no respondió</strong> automáticamente; queda a la espera de una persona del equipo.</p>
+  <table style="border-collapse:collapse;margin:16px 0;">
+    <tr><td style="padding:4px 12px 4px 0;color:#555;">Usuario</td><td><strong>@{safe_handle}</strong></td></tr>
+    <tr><td style="padding:4px 12px 4px 0;color:#555;">Nombre</td><td>{safe_name}</td></tr>
+    <tr><td style="padding:4px 12px 4px 0;color:#555;">Seguidores</td><td><strong>{followers_label}</strong></td></tr>
+    <tr><td style="padding:4px 12px 4px 0;color:#555;">ID Instagram</td><td>{escape(author_id)}</td></tr>
+  </table>
+  <p><strong>Último mensaje</strong></p>
+  <blockquote style="margin:0;padding:12px 16px;background:#f6f6f6;border-left:3px solid #c45c26;">
+    {safe_message}
+  </blockquote>
+  <p style="margin-top:18px;">
+    <a href="{safe_url}">Abrir conversación en el admin</a>{profile_link}
+  </p>
+  <p style="color:#666;font-size:13px;margin-top:24px;">
+    Aviso automático de Black Cat Hostal · no responder a este correo si no aplica.
+  </p>
+</div>
+"""
+
+    try:
+        send_html_email(account, to_email=to_email, subject=subject, html_body=html_body)
+    except MailSendError:
+        logger.exception("Influencer alert email failed for %s", author_id)
+        return False
+    except Exception:  # noqa: BLE001
+        logger.exception("Influencer alert email unexpected error for %s", author_id)
+        return False
+
+    _mark_influencer_alert_sent(author_id)
+    return True
+
+
+async def _instagram_user_profile(author_id: str) -> dict[str, Any]:
+    """Fetch DM guest profile fields (username + follower_count when consented)."""
+    aid = str(author_id or "").strip()
+    if not aid:
+        return {}
+    known_username = _known_username(aid)
+    known_followers = _known_follower_count(aid)
     conn = load_connection()
     if not conn:
-        return None
+        out: dict[str, Any] = {}
+        if known_username:
+            out["username"] = known_username
+        if known_followers is not None:
+            out["follower_count"] = known_followers
+        return out
     try:
         profile = await _graph_get(
-            f"/{author_id}",
+            f"/{aid}",
             conn["page_access_token"],
-            {"fields": "username"},
+            {
+                "fields": (
+                    "name,username,profile_pic,follower_count,"
+                    "is_user_follow_business,is_business_follow_user"
+                ),
+            },
         )
-    except InstagramError:
-        return None
+    except InstagramError as exc:
+        logger.info("Instagram profile fetch failed for %s: %s", aid, exc)
+        out = {}
+        if known_username:
+            out["username"] = known_username
+        if known_followers is not None:
+            out["follower_count"] = known_followers
+        return out
+
+    out = {}
+    username = str(profile.get("username") or "").strip() or known_username or ""
+    if username:
+        out["username"] = username
+    name = str(profile.get("name") or "").strip()
+    if name:
+        out["name"] = name
+    if profile.get("profile_pic"):
+        out["profile_pic"] = profile.get("profile_pic")
+    raw_followers = profile.get("follower_count")
+    if raw_followers is None:
+        raw_followers = known_followers
+    if raw_followers is not None and raw_followers != "":
+        try:
+            out["follower_count"] = int(raw_followers)
+        except (TypeError, ValueError):
+            pass
+    if "is_user_follow_business" in profile:
+        out["is_user_follow_business"] = bool(profile.get("is_user_follow_business"))
+    if "is_business_follow_user" in profile:
+        out["is_business_follow_user"] = bool(profile.get("is_business_follow_user"))
+    return out
+
+
+async def _instagram_username(author_id: str) -> str | None:
+    profile = await _instagram_user_profile(author_id)
     username = str(profile.get("username") or "").strip()
     return username or None
+
+
+def _apply_high_follower_hold(
+    item: dict[str, Any],
+    *,
+    follower_count: int,
+    username: str | None = None,
+    display_name: str | None = None,
+    inbound_text: str = "",
+) -> dict[str, Any]:
+    """Mark DM for human review; do not auto-reply; email staff once."""
+    item["follower_count"] = int(follower_count)
+    if username and not item.get("author_username"):
+        item["author_username"] = username
+    if username and not item.get("peer_username"):
+        item["peer_username"] = username
+    item["status"] = "needs_human"
+    item["escalation_reason"] = HIGH_FOLLOWER_ESCALATION
+    item["updated_at"] = _now_iso()
+    item = upsert_inbox_item(item)
+    sent = _notify_high_follower_influencer(
+        item=item,
+        follower_count=int(follower_count),
+        username=username or str(item.get("author_username") or ""),
+        display_name=display_name,
+        inbound_text=inbound_text or str(item.get("text") or ""),
+    )
+    item["influencer_alert_sent"] = bool(
+        sent or _influencer_alert_already_sent(str(item.get("author_id") or ""))
+    )
+    item["updated_at"] = _now_iso()
+    return upsert_inbox_item(item)
+
+
+async def _hold_if_high_follower_dm(
+    item: dict[str, Any],
+    *,
+    inbound_text: str = "",
+    profile: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """
+    If the DM guest has enough followers, hold the bot and alert staff.
+    Returns the updated item when held; otherwise None.
+    """
+    if str(item.get("type") or "") != "message":
+        return None
+    if str(item.get("direction") or "in") == "out":
+        return None
+
+    data = profile
+    if data is None:
+        author_id = str(item.get("author_id") or item.get("peer_id") or "").strip()
+        data = await _instagram_user_profile(author_id) if author_id else {}
+
+    follower_count = data.get("follower_count")
+    if follower_count is None and item.get("follower_count") is not None:
+        try:
+            follower_count = int(item.get("follower_count"))
+        except (TypeError, ValueError):
+            follower_count = None
+    if not _is_high_follower_count(
+        int(follower_count) if follower_count is not None else None
+    ):
+        if follower_count is not None:
+            item["follower_count"] = int(follower_count)
+            upsert_inbox_item(item)
+        return None
+
+    return _apply_high_follower_hold(
+        item,
+        follower_count=int(follower_count),
+        username=str(data.get("username") or item.get("author_username") or "") or None,
+        display_name=str(data.get("name") or "") or None,
+        inbound_text=inbound_text,
+    )
 
 
 def _echo_event(event: dict[str, Any]) -> tuple[str, str, str]:
@@ -3478,7 +3807,8 @@ async def _store_dm_event(event: dict[str, Any]) -> dict[str, Any] | None:
     sender, mid, text = _dm_event_text(event)
     if not sender or not text:
         return None
-    username = await _instagram_username(sender)
+    profile = await _instagram_user_profile(sender)
+    username = str(profile.get("username") or "").strip() or None
     item = ingest_inbound(
         item_type="message",
         external_id=f"message:{mid or f'{sender}-{int(time.time())}'}",
@@ -3496,6 +3826,9 @@ async def _store_dm_event(event: dict[str, Any]) -> dict[str, Any] | None:
     if username and not item.get("peer_username"):
         item["peer_username"] = username
         changed = True
+    if profile.get("follower_count") is not None:
+        item["follower_count"] = int(profile["follower_count"])
+        changed = True
     # Photo/video-only: store for the thread UI, never wake DeepSeek.
     if _is_media_only_inbound(text) and item.get("status") == "pending":
         item["status"] = "skipped"
@@ -3504,6 +3837,15 @@ async def _store_dm_event(event: dict[str, Any]) -> dict[str, Any] | None:
         changed = True
     if changed:
         item = upsert_inbox_item(item)
+
+    held = await _hold_if_high_follower_dm(
+        item,
+        inbound_text=text,
+        profile=profile,
+    )
+    if held is not None:
+        return held
+
     if (
         auto_reply_enabled()
         and item.get("status") == "pending"
