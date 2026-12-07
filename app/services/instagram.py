@@ -24,6 +24,7 @@ from app.services.deepseek_instagram import (
     generate_instagram_reply,
     looks_like_cancel_intent,
     looks_like_hotel_inquiry,
+    looks_like_direct_phone_ask,
 )
 
 CONNECTION_FILE = settings.uploads_dir / "cache" / "instagram_connection.json"
@@ -2764,6 +2765,8 @@ def _should_redirect_public_to_dm(item: dict[str, Any], inbound_text: str) -> bo
     for rates, rooms, booking, or contact is answered only as “write us in private”.
     """
     if not _is_public_comment(item):
+        return False
+    if looks_like_direct_phone_ask(inbound_text):
         return False
     return looks_like_hotel_inquiry(inbound_text)
 

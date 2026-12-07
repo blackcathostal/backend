@@ -226,9 +226,9 @@ Datos (OBLIGATORIO):
 - Si el huésped se despide, despídete corto. Si no, no te despidas.
 - Reserva en mensaje privado → invita a WhatsApp con fechas y personas (número solo si aún no salió en el hilo).
   Nunca inventes estado de reserva.
-- Comentario o mención pública: NUNCA publiques teléfono, WhatsApp, wa.me ni precios.
-  Si piden datos, reserva o contacto, di solo que escriban por privado para atenderlos
-  o para más información.
+- Comentario o mención pública: NUNCA publiques un link de WhatsApp ni precios.
+  Si piden el teléfono, responde SOLO el número con +56, sin URL.
+  Si piden otros datos o reserva, di que escriban por privado.
 - Disponibilidad/cupo → SOLO tras search_room_availability (FNS). NUNCA inventes cupo,
   “sí hay después”, ni fechas alternativas sin volver a consultar FNS. Si FNS dice no hay
   cupo, dilo; no contradigas ni inventes disponibilidad.
@@ -1366,6 +1366,40 @@ def _looks_like_where_to_book(text: str) -> bool:
     return bool(_WHERE_TO_BOOK_RE.search(text or ""))
 
 
+_DIRECT_PHONE_ASK_RE = re.compile(
+    r"("
+    r"n[uú]mero\s+de\s+(?:tel[eé]fono|contacto|whatsapp|wsp|celular)|"
+    r"\btel[eé]fonos?\b|\bcelular(?:es)?\b|\bphone\s+number\b|\bphone\b|"
+    r"cu[aá]l\s+es\s+(?:el|tu|su|your)\s+(?:n[uú]mero|tel[eé]fono|whatsapp|wsp|celular|phone)|"
+    r"(?:pas[ae]me|dame|me\s+das|me\s+pasas|send\s+me)\s+el\s+"
+    r"(?:n[uú]mero|tel[eé]fono|whatsapp|wsp|celular|phone)"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def looks_like_direct_phone_ask(text: str) -> bool:
+    """True when the guest asks for the phone itself, not a booking."""
+    sample = _strip_ig_mentions(text or "")
+    if not sample or re.search(r"n[uú]mero\s+de\s+personas", sample, re.IGNORECASE):
+        return False
+    return bool(_DIRECT_PHONE_ASK_RE.search(sample))
+
+
+def _phone_number_only_reply(db: Session) -> dict[str, Any]:
+    """Plain +56 number. No WhatsApp URL."""
+    info = hostel_info_dict(db)
+    number = whatsapp_phone_display(str(info.get("whatsapp_url") or ""))
+    return {
+        "action": "reply",
+        "message": number,
+        "reason": "phone_number_only",
+        "model": "rule:phone",
+        "map_image_url": "",
+        "maps_url": "",
+    }
+
+
 def _public_reply_leaks_contact(message: str) -> bool:
     sample = message or ""
     if re.search(r"wa\.me/|api\.whatsapp\.com|whatsapp", sample, re.IGNORECASE):
@@ -1889,7 +1923,9 @@ async def generate_instagram_reply(
     ]
     is_follow_up = bool(prior)
     is_public = public_ugc or str(item_type or "") in {"comment", "mention"}
-    # Public comments: never post prices, phone, or WhatsApp. Invite a private message.
+    if looks_like_direct_phone_ask(inbound_text):
+        return _phone_number_only_reply(db)
+    # Public comments: no prices and no WhatsApp link. Invite a private message.
     if is_public and looks_like_hotel_inquiry(inbound_text):
         return _public_dm_invite_reply(inbound_text)
     # On foreign/collab reels, prices/booking are redirected to DM by the caller.
