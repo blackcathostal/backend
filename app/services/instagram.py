@@ -1528,9 +1528,12 @@ _BOT_PUBLIC_PHRASE_RE = re.compile(
     r"comment pouvons-nous vous aider|"
     r"wie k[oö]nnen wir helfen|"
     r"escr[ií]benos por interno|"
-    r"escribe(?:nos)?\s+por\s+interno|"
+    r"escr[ií]benos en privado|"
+    r"escribe(?:nos)?\s+por\s+(?:interno|privado)|"
     r"por interno te (?:ayudamos|pasamos)|"
     r"te ayudamos por interno|"
+    r"para atenderte|"
+    r"para m[aá]s informaci[oó]n|"
     r"con gusto te (?:ayudamos|compartimos)|"
     r"compartir los precios|"
     r"write us (?:in )?(?:dm|private|interno)|"
@@ -1554,17 +1557,14 @@ _BOT_PUBLIC_PHRASE_RE = re.compile(
 )
 
 _FOREIGN_REEL_DM_REDIRECT = {
-    "es": (
-        "Hola! Escríbenos por interno y con gusto te compartimos "
-        "los valores según lo que necesites."
-    ),
-    "en": "Hi! Please message us privately and we'll gladly share the rates for what you need.",
-    "pt": "Oi! Nos chama no direct que com prazer te passamos os valores conforme o que precisa.",
+    "es": "Hola! Escríbenos en privado para atenderte o para más información.",
+    "en": "Hi! Please message us privately so we can help you or share more information.",
+    "pt": "Oi! Nos chama no privado para te atender ou passar mais informação.",
 }
 _FOREIGN_REEL_DM_REDIRECT_SHORT = {
-    "es": "Con gusto te ayudamos por interno con eso.",
-    "en": "Happy to help you with that in a private message.",
-    "pt": "Com prazer te ajudamos no direct com isso.",
+    "es": "Escríbenos en privado para atenderte o para más información.",
+    "en": "Message us privately so we can help you or share more information.",
+    "pt": "Nos chama no privado para te atender ou passar mais informação.",
 }
 
 
@@ -2753,12 +2753,17 @@ def _is_foreign_or_collaborative(item: dict[str, Any]) -> bool:
     )
 
 
-def _should_redirect_public_to_dm(item: dict[str, Any], inbound_text: str) -> bool:
-    """On foreign/collab reels, only invite DM when they ask prices/hotel ops.
+def _is_public_comment(item: dict[str, Any]) -> bool:
+    return str(item.get("type") or "") in {"comment", "mention"}
 
-    Compliments («qué lindo») stay public — short dialogue, not «por interno».
+
+def _should_redirect_public_to_dm(item: dict[str, Any], inbound_text: str) -> bool:
+    """Public comments never get phone, WhatsApp, or prices.
+
+    Compliments («qué lindo») stay a short public reply. Anything that asks
+    for rates, rooms, booking, or contact is answered only as “write us in private”.
     """
-    if not _is_foreign_or_collaborative(item):
+    if not _is_public_comment(item):
         return False
     return looks_like_hotel_inquiry(inbound_text)
 

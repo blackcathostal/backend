@@ -68,7 +68,9 @@ _HOTEL_INQUIRY_RE = re.compile(
     r"estacionamiento|parking|aparcamiento|"
     r"ubicaci[oó]n|direcci[oó]n|d[oó]nde\s+(?:quedan|est[aá]n|queda)|"
     r"mensual|por\s+noche|capacidad|cu[aá]ntas?\s+personas|"
-    r"reserv(?:a|ar)|booking|book(?:ing)?|voluntari"
+    r"reserv(?:a|ar)|booking|book(?:ing)?|voluntari|"
+    r"whatsapp|wsp\b|wa\.me|tel[eé]fono|celular|n[uú]mero\s+de\s+(?:contacto|tel)|"
+    r"phone\s+number|\bcontacto\b"
     r")",
     re.IGNORECASE,
 )
@@ -222,8 +224,11 @@ Datos (OBLIGATORIO):
 - Tiempo/distancia → get_directions_from_hostel eta_only=true: solo minutos en auto, sin mapa.
 - Cómo llegar → eta_only=false. “Te lo indico en el siguiente mapa.” Sin URLs.
 - Si el huésped se despide, despídete corto. Si no, no te despidas.
-- Reserva → invita a WhatsApp con fechas y personas (número solo si aún no salió en el hilo).
+- Reserva en mensaje privado → invita a WhatsApp con fechas y personas (número solo si aún no salió en el hilo).
   Nunca inventes estado de reserva.
+- Comentario o mención pública: NUNCA publiques teléfono, WhatsApp, wa.me ni precios.
+  Si piden datos, reserva o contacto, di solo que escriban por privado para atenderlos
+  o para más información.
 - Disponibilidad/cupo → SOLO tras search_room_availability (FNS). NUNCA inventes cupo,
   “sí hay después”, ni fechas alternativas sin volver a consultar FNS. Si FNS dice no hay
   cupo, dilo; no contradigas ni inventes disponibilidad.
@@ -1361,6 +1366,37 @@ def _looks_like_where_to_book(text: str) -> bool:
     return bool(_WHERE_TO_BOOK_RE.search(text or ""))
 
 
+def _public_reply_leaks_contact(message: str) -> bool:
+    sample = message or ""
+    if re.search(r"wa\.me/|api\.whatsapp\.com|whatsapp", sample, re.IGNORECASE):
+        return True
+    return bool(re.search(r"(?:\+?\d[\d\s\-.]{7,}\d)", sample))
+
+
+def _public_dm_invite_reply(inbound_text: str) -> dict[str, Any]:
+    """Public comments never publish phone numbers or WhatsApp links."""
+    sample = (inbound_text or "").lower()
+    if re.search(r"\b(oi|olá|ola|preço|preco|quarto|telefone)\b", sample):
+        message = "Oi! Nos chama no privado para te atender ou passar mais informação."
+    elif re.search(r"\b(hello|hi|please|price|room|book|phone)\b", sample) and not re.search(
+        r"[áéíóúñ]|precio|tel[eé]fono|n[uú]mero|reserv|cu[aá]l|whatsapp",
+        sample,
+    ):
+        message = (
+            "Hi! Please message us privately so we can help you or share more information."
+        )
+    else:
+        message = "Hola! Escríbenos en privado para atenderte o para más información."
+    return {
+        "action": "reply",
+        "message": message,
+        "reason": "public_comment_private",
+        "model": "rule:public-comment",
+        "map_image_url": "",
+        "maps_url": "",
+    }
+
+
 def _reservation_whatsapp_reply(
     db: Session,
     *,
@@ -1852,9 +1888,13 @@ async def generate_instagram_reply(
         if (turn.get("content") or "").strip() and turn.get("role") in {"user", "assistant"}
     ]
     is_follow_up = bool(prior)
+    is_public = public_ugc or str(item_type or "") in {"comment", "mention"}
+    # Public comments: never post prices, phone, or WhatsApp. Invite a private message.
+    if is_public and looks_like_hotel_inquiry(inbound_text):
+        return _public_dm_invite_reply(inbound_text)
     # On foreign/collab reels, prices/booking are redirected to DM by the caller.
     # Always quote our FAQ CLP rates — never Motor/USD — even for booking pilot users.
-    if _looks_like_price_question(inbound_text) and not public_ugc:
+    if _looks_like_price_question(inbound_text) and not is_public:
         return _price_summary_reply(
             inbound_text=inbound_text,
             is_follow_up=is_follow_up,
@@ -1872,9 +1912,9 @@ async def generate_instagram_reply(
     if is_follow_up and _looks_like_short_ack(inbound_text):
         # Avoid a second bubble like “Exacto, ese es el valor” after already answering.
         return _skip_reply("short_ack")
-    if _looks_like_volunteer(inbound_text) and not public_ugc:
+    if _looks_like_volunteer(inbound_text) and not is_public:
         return _volunteer_reply(inbound_text=inbound_text, prior=prior)
-    if _looks_like_doc_id_question(inbound_text) and not public_ugc:
+    if _looks_like_doc_id_question(inbound_text) and not is_public:
         return _unknown_whatsapp_reply(
             db,
             inbound_text=inbound_text,
@@ -1883,7 +1923,7 @@ async def generate_instagram_reply(
             reason="doc_id_whatsapp",
         )
     # Pilot: allowlisted guests go through FNS Motor tools instead of WhatsApp-only.
-    if _looks_like_reservation(inbound_text) and not public_ugc and not can_book:
+    if _looks_like_reservation(inbound_text) and not is_public and not can_book:
         return _reservation_whatsapp_reply(
             db,
             inbound_text=inbound_text,
@@ -1893,14 +1933,14 @@ async def generate_instagram_reply(
     distance_hint = (
         "\n\nEste mensaje pregunta tiempo/distancia: usa get_directions_from_hostel "
         "con eta_only=true y responde solo minutos en auto, sin mapa."
-        if _looks_like_distance_question(inbound_text) and not public_ugc
+        if _looks_like_distance_question(inbound_text) and not is_public
         else ""
     )
     ugc_hint = (
-        "\n\nComentario público en reel ajeno/colaborativo: responde corto, cálido y "
-        "ejecutivo; dialoga con la gente (ej. «qué lindo» → agradece y sigue el hilo). "
-        "NUNCA publiques precios, tarifas, WhatsApp ni datos de reserva aquí."
-        if public_ugc
+        "\n\nEsto es un comentario o mención PÚBLICA. Responde corto. "
+        "NUNCA publiques teléfono, WhatsApp, wa.me, precios ni datos de reserva. "
+        "Si piden información, di solo que escriban por privado para atenderlos."
+        if is_public
         else ""
     )
     booking_hint = (
@@ -1996,7 +2036,7 @@ async def generate_instagram_reply(
             "la información que ya diste arriba; responde solo a este mensaje nuevo."
         )
     try:
-        return await asyncio.wait_for(
+        result = await asyncio.wait_for(
             _run_reply_loop(
                 db=db,
                 messages=messages,
@@ -2004,7 +2044,7 @@ async def generate_instagram_reply(
                 model=model,
                 headers=headers,
                 is_follow_up=is_follow_up,
-                enforce_fns_availability=bool(can_book and not public_ugc),
+                enforce_fns_availability=bool(can_book and not is_public),
             ),
             timeout=REPLY_LOOP_TIMEOUT_SECONDS,
         )
@@ -2012,6 +2052,9 @@ async def generate_instagram_reply(
         raise DeepSeekError(
             "DeepSeek tardó demasiado y se canceló para no dejar el inbox pegado"
         ) from exc
+    if is_public and _public_reply_leaks_contact(str(result.get("message") or "")):
+        return _public_dm_invite_reply(inbound_text)
+    return result
 
 
 async def generate_test_chat(
