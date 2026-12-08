@@ -1,4 +1,4 @@
-﻿"""FNSrooms web extranet session (adminchile1 login + optional email IP validation)."""
+"""FNSrooms web extranet session (adminchile1 login + optional email IP validation)."""
 from __future__ import annotations
 
 import email

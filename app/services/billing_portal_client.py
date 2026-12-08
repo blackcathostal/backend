@@ -1,4 +1,4 @@
-﻿"""Billing portal (facturacion.cl) DTE REST + SOAP sales-ledger client."""
+"""Billing portal (facturacion.cl) DTE REST + SOAP sales-ledger client."""
 from __future__ import annotations
 
 import base64

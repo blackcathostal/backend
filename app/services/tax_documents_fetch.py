@@ -1,4 +1,4 @@
-﻿"""Scrape FNS Contabilidad tax/payment documents for admin Track refresh."""
+"""Scrape FNS Contabilidad tax/payment documents for admin Track refresh."""
 from __future__ import annotations
 
 import json

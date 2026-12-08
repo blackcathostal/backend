@@ -25,29 +25,29 @@ from app.services.terms import ensure_default_terms
 
 DEFAULT_SLIDERS = [
     {
-        "eyebrow": "Santiago y Los Andes",
-        "title": "Descubre la Ciudad de la Nieve",
+        "eyebrow": "Hostal boutique · Barrio Brasil",
+        "title": "Hostal Boutique en Santiago",
         "image_url": "/cappa/img/slider/santiago/1.webp",
         "overlay": 3,
         "sort_order": 1,
     },
     {
-        "eyebrow": "Experiencia Valle Nevado",
-        "title": "Vive la Magia de la Nieve",
+        "eyebrow": "Santiago centro histórico",
+        "title": "Tu Base en Barrio Brasil",
         "image_url": "/cappa/img/slider/santiago/2.webp",
         "overlay": 2,
         "sort_order": 2,
     },
     {
-        "eyebrow": "Centro Histórico de Santiago",
-        "title": "Explora la Ciudad Turística",
+        "eyebrow": "Habitaciones con baño privado",
+        "title": "Descansa Mejor en el Centro",
         "overlay": 3,
         "image_url": "/cappa/img/slider/santiago/3.webp",
         "sort_order": 3,
     },
     {
-        "eyebrow": "Vistas desde el San Cristóbal",
-        "title": "Ciudad, Montañas y Cultura",
+        "eyebrow": "Reserva directa",
+        "title": "Alternativa a Hotel en Santiago",
         "image_url": "/cappa/img/slider/santiago/4.webp",
         "overlay": 3,
         "sort_order": 4,

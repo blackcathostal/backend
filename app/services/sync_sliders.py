@@ -12,29 +12,29 @@ FRONTEND_SLIDER_DIR = PROJECT_ROOT / "frontend" / "public" / "cappa" / "img" / "
 
 FRONTEND_SLIDERS = [
     {
-        "eyebrow": "Santiago y Los Andes",
-        "title": "Descubre la Ciudad de la Nieve",
+        "eyebrow": "Hostal boutique · Barrio Brasil",
+        "title": "Hostal Boutique en Santiago",
         "source": FRONTEND_SLIDER_DIR / "santiago" / "1.webp",
         "overlay": 3,
         "sort_order": 1,
     },
     {
-        "eyebrow": "Experiencia Valle Nevado",
-        "title": "Vive la Magia de la Nieve",
+        "eyebrow": "Santiago centro histórico",
+        "title": "Tu Base en Barrio Brasil",
         "source": FRONTEND_SLIDER_DIR / "santiago" / "2.webp",
         "overlay": 2,
         "sort_order": 2,
     },
     {
-        "eyebrow": "Centro Hist\u00f3rico de Santiago",
-        "title": "Explora la Ciudad Tur\u00edstica",
+        "eyebrow": "Habitaciones con baño privado",
+        "title": "Descansa Mejor en el Centro",
         "source": FRONTEND_SLIDER_DIR / "santiago" / "3.webp",
         "overlay": 3,
         "sort_order": 3,
     },
     {
-        "eyebrow": "Vistas desde el San Crist\u00f3bal",
-        "title": "Ciudad, Monta\u00f1as y Cultura",
+        "eyebrow": "Reserva directa",
+        "title": "Alternativa a Hotel en Santiago",
         "source": FRONTEND_SLIDER_DIR / "santiago" / "4.webp",
         "overlay": 3,
         "sort_order": 4,
