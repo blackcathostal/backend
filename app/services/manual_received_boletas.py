@@ -222,9 +222,8 @@ def ensure_manual_received_boletas(db: Session) -> int:
                 continue
 
             row_changed = False
-            if row.status_id != status_id:
-                row.status_id = status_id
-                row_changed = True
+            # Never overwrite status on existing manual rows: mark-paid / UI classification
+            # must stick. Seed only sets status_id on insert (below / create path).
             if account_id and row.accounting_account_id != account_id:
                 row.accounting_account_id = account_id
                 row_changed = True

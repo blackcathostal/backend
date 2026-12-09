@@ -166,9 +166,7 @@ def ensure_manual_issued_parking_transfers(db: Session) -> int:
             continue
 
         row_changed = False
-        if row.status_id != status_id:
-            row.status_id = status_id
-            row_changed = True
+        # Preserve status on existing rows (mark-paid / UI must stick).
         if row.accounting_account_id != account_id:
             row.accounting_account_id = account_id
             row_changed = True
