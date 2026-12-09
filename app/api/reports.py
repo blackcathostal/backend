@@ -43,31 +43,21 @@ from app.services.eerr_snapshots import (
 )
 from app.services import dte_catalog
 from app.services.accounting_concept_map import (
-    ensure_concept_labels_from_coa,
     load_expense_accounts,
     load_fixed_asset_accounts,
     load_income_accounts,
 )
 from app.api.tax_documents import (
-    _backfill_unassigned_received_to_other_expenses,
     _has_pdf,
-    _mark_received_through_cutoff_paid,
 )
 from app.services.extranet_web_client import ExtranetWebError
-from app.services.manual_issued_parking_transfers import (
-    ensure_manual_issued_parking_transfers,
-)
 from app.services.manual_received_boletas import (
-    ensure_manual_received_boletas,
     is_retired_manual_seed,
 )
 from app.services.occupancy_store import (
     load_occupancy_report,
     load_occupancy_room_types_by_month,
     refresh_occupancy_period,
-)
-from app.services.received_document_account_map import (
-    ensure_received_document_account_mappings_from_catalog,
 )
 from app.services.tax_documents_fetch import TaxDocumentsFetchClient, _split_cl_iva
 
@@ -1067,12 +1057,8 @@ def get_eerr_report(
     Expenses ← received docs + HR amounts + commission_period_amounts.
     """
     month_start = _parse_period(period)
-    ensure_concept_labels_from_coa(db)
-    ensure_received_document_account_mappings_from_catalog(db)
-    ensure_manual_received_boletas(db)
-    ensure_manual_issued_parking_transfers(db)
-    _backfill_unassigned_received_to_other_expenses(db, year=month_start.year)
-    _mark_received_through_cutoff_paid(db)
+    # Read path only: seeding / CoA sync / paid cutoff belong to Actualizar or startup seed.
+    # Running them on every EERR GET made Pagos / Recibidas / Emitidas / EERR feel stuck.
     report = _remap_report_categories(
         db, _build_eerr_report_for_month(db, month_start, use_remote=False)
     )
@@ -1100,7 +1086,6 @@ def get_eerr_detail(
         month_start.year == today.year and month_start.month == today.month
     ) else _month_end(month_start)
 
-    ensure_concept_labels_from_coa(db)
     income_accounts = load_income_accounts(db)
     expense_accounts = load_expense_accounts(db)
     fixed_asset_accounts = load_fixed_asset_accounts(db)
@@ -1367,12 +1352,7 @@ def get_eerr_consolidated(
     period_keys = [_period_key(month) for month in months]
     period_labels = [_period_label(month) for month in months]
 
-    ensure_concept_labels_from_coa(db)
-    ensure_received_document_account_mappings_from_catalog(db)
-    ensure_manual_received_boletas(db)
-    ensure_manual_issued_parking_transfers(db)
-    _backfill_unassigned_received_to_other_expenses(db, year=start.year)
-    _mark_received_through_cutoff_paid(db)
+    # Read path only — heavy ensure_* / seed calls run on Actualizar, not every consolidated GET.
 
     cached = load_eerr_month_snapshots(db, period_keys)
     monthly_reports: dict[str, EerrReportOut] = {}

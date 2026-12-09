@@ -1462,9 +1462,9 @@ def list_issued(
     db: Session = Depends(get_db),
     _: Users = Depends(get_current_user),
 ) -> TaxDocumentListResult:
+    # Read-only list. Manual parking seeds run on Actualizar / startup seed — not on every GET.
     start, end = _default_range()
     version_id = dte_catalog.version_id_from_raw(db, dte_catalog.VERSION_CODE_ISSUED)
-    ensure_manual_issued_parking_transfers(db)
     return _list_version(
         db,
         dte_version_id=version_id,
@@ -1480,12 +1480,9 @@ def list_received(
     db: Session = Depends(get_db),
     _: Users = Depends(get_current_user),
 ) -> TaxDocumentListResult:
+    # Read-only list. Manual boletas + October paid cutoff run on Actualizar / seed — not every GET.
     start, end = _default_range()
     version_id = dte_catalog.version_id_from_raw(db, dte_catalog.VERSION_CODE_RECEIVED)
-    # Seed monthly Piscina/Termos boletas even if startup seed was skipped.
-    ensure_manual_received_boletas(db)
-    # Keep closed months (through October) as Imputada Pagada without requiring Actualizar.
-    _mark_received_through_cutoff_paid(db)
     return _list_version(
         db,
         dte_version_id=version_id,
