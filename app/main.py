@@ -51,6 +51,11 @@ from app.models import (  # noqa: F401
     VisitorSessions,
 )
 from app.models.hostel_info import CommonAnswers, HostelInfo  # noqa: F401
+from app.models.google_review_invites import (  # noqa: F401
+    GoogleReviewInviteLogs,
+    GoogleReviewInviteSettings,
+)
+from app.models.message_templates import MessageTemplates  # noqa: F401
 from app.services.mcp_sources import protected_mcp_app
 from app.services.seed import seed_database
 
@@ -535,6 +540,7 @@ async def lifespan(_: FastAPI):
     import asyncio
 
     comment_poll_task: asyncio.Task | None = None
+    review_invite_task: asyncio.Task | None = None
     try:
         Base.metadata.create_all(bind=engine)
         try:
@@ -563,16 +569,31 @@ async def lifespan(_: FastAPI):
         logger.exception("Could not start Instagram comment poller")
 
     try:
+        from app.services.google_review_invites import poll_google_review_invites_loop
+
+        review_invite_task = asyncio.create_task(
+            poll_google_review_invites_loop(),
+            name="google-review-invites-poll",
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("Could not start Google review invite poller")
+
+    try:
         yield
     finally:
-        if comment_poll_task is not None:
-            comment_poll_task.cancel()
+        for task, label in (
+            (comment_poll_task, "Instagram comment poller"),
+            (review_invite_task, "Google review invite poller"),
+        ):
+            if task is None:
+                continue
+            task.cancel()
             try:
-                await comment_poll_task
+                await task
             except asyncio.CancelledError:
                 pass
             except Exception:  # noqa: BLE001
-                logger.exception("Instagram comment poller shutdown error")
+                logger.exception("%s shutdown error", label)
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)

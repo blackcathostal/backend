@@ -17,7 +17,7 @@
     "total_amount": 1500000,
     "dte_type_code": "39",
     "year": 2026,
-    "exclude_months": [11],
+    "month_amounts": { "11": 1700000 },
     "active": true
   },
   {
@@ -28,7 +28,6 @@
     "total_amount": 190000,
     "dte_type_code": "39",
     "year": 2026,
-    "exclude_months": [11],
     "active": true
   },
   {
@@ -51,6 +50,7 @@
     "total_amount": 130000,
     "dte_type_code": "39",
     "year": 2026,
+    "month_amounts": { "11": 287134 },
     "force_paid": true,
     "active": true
   },

@@ -95,6 +95,25 @@ def _months_for_item(item: dict) -> list[int]:
     return [month for month in range(1, 13) if month not in excluded]
 
 
+
+
+def _amount_for_month(item: dict, month: int, default_amount: float) -> float:
+    """Optional per-month override via month_amounts: {"11": 287134}."""
+    raw = item.get("month_amounts")
+    if not isinstance(raw, dict):
+        return default_amount
+    for key in (str(month), month, f"{month:02d}"):
+        if key not in raw:
+            continue
+        try:
+            amount = float(raw[key])
+        except (TypeError, ValueError):
+            continue
+        if amount > 0:
+            return amount
+    return default_amount
+
+
 def ensure_manual_received_boletas(db: Session) -> int:
     """
     Upsert one boleta per month for each catalog supplier.
@@ -158,16 +177,17 @@ def ensure_manual_received_boletas(db: Session) -> int:
         type_id = dte_catalog.type_id_by_code(db, type_code) or receipt_type_id
         account = accounts_by_code.get(account_code)
         account_id = int(account.id) if account is not None else None
-        net_amount, exempt_amount, tax_amount = _split_cl_iva(
-            total_amount,
-            doc_type=type_code,
-        )
 
         if company_name:
             _ensure_supplier(db, rut, company_name)
 
         force_paid = bool(item.get("force_paid", False))
         for month in _months_for_item(item):
+            month_amount = _amount_for_month(item, month, total_amount)
+            net_amount, exempt_amount, tax_amount = _split_cl_iva(
+                month_amount,
+                doc_type=type_code,
+            )
             folio = f"{prefix}{month:02d}"[:40]
             keep_keys.add((rut, folio))
             issued_at = date(year, month, 1)
@@ -201,7 +221,7 @@ def ensure_manual_received_boletas(db: Session) -> int:
                     net_amount=net_amount,
                     exempt_amount=exempt_amount,
                     tax_amount=tax_amount,
-                    total_amount=total_amount,
+                    total_amount=month_amount,
                     branch="",
                     pms_class="Manual",
                     pms_ref="",
@@ -227,8 +247,8 @@ def ensure_manual_received_boletas(db: Session) -> int:
             if account_id and row.accounting_account_id != account_id:
                 row.accounting_account_id = account_id
                 row_changed = True
-            if abs(float(row.total_amount or 0) - total_amount) > 0.5:
-                row.total_amount = total_amount
+            if abs(float(row.total_amount or 0) - month_amount) > 0.5:
+                row.total_amount = month_amount
                 row.net_amount = net_amount
                 row.exempt_amount = exempt_amount
                 row.tax_amount = tax_amount

@@ -11,6 +11,7 @@ from app.api import (
     contact_groups,
     contacts,
     facebook,
+    google_review_invites,
     health,
     human_resources,
     inquiries,
@@ -19,6 +20,7 @@ from app.api import (
     logs,
     mail_accounts,
     media,
+    message_templates,
     places,
     posts,
     issued_document_account_mappings,
@@ -46,6 +48,7 @@ api_router.include_router(media.router)
 api_router.include_router(contact_groups.router)
 api_router.include_router(contacts.router)
 api_router.include_router(mail_accounts.router)
+api_router.include_router(message_templates.router)
 api_router.include_router(campaigns.router)
 api_router.include_router(complaints.router)
 api_router.include_router(services.router)
@@ -57,6 +60,7 @@ api_router.include_router(inquiries.router)
 api_router.include_router(short_links.router)
 api_router.include_router(instagram.router)
 api_router.include_router(facebook.router)
+api_router.include_router(google_review_invites.router)
 api_router.include_router(analytics.router)
 api_router.include_router(terms.router)
 api_router.include_router(accounting_accounts.router)
