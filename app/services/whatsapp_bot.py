@@ -1,0 +1,345 @@
+"""WhatsApp Cloud inbound bot: webhook → DeepSeek → text reply (24h window)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from app.core.config import settings
+from app.core.database import SessionLocal
+from app.services.deepseek_instagram import deepseek_configured, generate_instagram_reply
+from app.services.google_review_invites import normalize_guest_phone, whatsapp_cloud_ready
+
+logger = logging.getLogger(__name__)
+
+THREAD_FILE = settings.uploads_dir / "cache" / "whatsapp_bot_threads.json"
+SEEN_FILE = settings.uploads_dir / "cache" / "whatsapp_bot_seen.json"
+MAX_THREAD_TURNS = 24
+DEBOUNCE_SECONDS = 2.5
+
+_debounce_tasks: dict[str, asyncio.Task[Any]] = {}
+_debounce_deadline: dict[str, float] = {}
+_debounce_lock = asyncio.Lock()
+_peer_locks: dict[str, asyncio.Lock] = {}
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def normalize_wa_phone(raw: str) -> str:
+    return normalize_guest_phone(raw)
+
+
+def auto_reply_enabled() -> bool:
+    return bool(getattr(settings, "whatsapp_auto_reply_enabled", True))
+
+
+def bot_allowlist() -> set[str]:
+    raw = str(getattr(settings, "whatsapp_bot_allowlist", "") or "")
+    phones: set[str] = set()
+    for part in raw.split(","):
+        phone = normalize_wa_phone(part)
+        if phone:
+            phones.add(phone)
+    return phones
+
+
+def phone_allowed(phone: str) -> bool:
+    allowed = bot_allowlist()
+    if not allowed:
+        return False
+    return normalize_wa_phone(phone) in allowed
+
+
+def _read_json(path: Path, default: Any) -> Any:
+    try:
+        if not path.exists():
+            return default
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if data is not None else default
+    except (OSError, json.JSONDecodeError):
+        return default
+
+
+def _write_json(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _load_threads() -> dict[str, Any]:
+    data = _read_json(THREAD_FILE, {})
+    return data if isinstance(data, dict) else {}
+
+
+def _save_threads(data: dict[str, Any]) -> None:
+    _write_json(THREAD_FILE, data)
+
+
+def _load_seen() -> set[str]:
+    data = _read_json(SEEN_FILE, [])
+    if isinstance(data, list):
+        return {str(x) for x in data if str(x).strip()}
+    if isinstance(data, dict):
+        return {str(x) for x in (data.get("ids") or []) if str(x).strip()}
+    return set()
+
+
+def _mark_seen(message_id: str) -> None:
+    mid = str(message_id or "").strip()
+    if not mid:
+        return
+    seen = _load_seen()
+    if mid in seen:
+        return
+    seen.add(mid)
+    # Cap growth
+    ids = list(seen)
+    if len(ids) > 2000:
+        ids = ids[-1500:]
+    _write_json(SEEN_FILE, {"ids": ids, "updated_at": _now_iso()})
+
+
+def _already_seen(message_id: str) -> bool:
+    mid = str(message_id or "").strip()
+    return bool(mid) and mid in _load_seen()
+
+
+def append_thread_turn(phone: str, role: str, content: str) -> list[dict[str, str]]:
+    key = normalize_wa_phone(phone)
+    text = str(content or "").strip()
+    if not key or not text or role not in {"user", "assistant"}:
+        return []
+    store = _load_threads()
+    row = store.get(key) if isinstance(store.get(key), dict) else {}
+    turns = list(row.get("turns") or [])
+    turns.append({"role": role, "content": text[:2000]})
+    turns = turns[-MAX_THREAD_TURNS:]
+    store[key] = {"turns": turns, "updated_at": _now_iso()}
+    _save_threads(store)
+    return turns
+
+
+def thread_history(phone: str) -> list[dict[str, str]]:
+    key = normalize_wa_phone(phone)
+    store = _load_threads()
+    row = store.get(key) if isinstance(store.get(key), dict) else {}
+    turns = row.get("turns") or []
+    out: list[dict[str, str]] = []
+    for turn in turns:
+        if not isinstance(turn, dict):
+            continue
+        role = str(turn.get("role") or "")
+        content = str(turn.get("content") or "").strip()
+        if role in {"user", "assistant"} and content:
+            out.append({"role": role, "content": content})
+    return out[-MAX_THREAD_TURNS:]
+
+
+async def send_whatsapp_text(*, to_phone: str, body: str) -> dict[str, Any]:
+    ready, detail = whatsapp_cloud_ready()
+    if not ready:
+        raise RuntimeError(detail or "WhatsApp Cloud API no configurada")
+    text = str(body or "").strip()
+    if not text:
+        raise RuntimeError("Mensaje vacío")
+    phone = normalize_wa_phone(to_phone)
+    if not phone:
+        raise RuntimeError("Teléfono inválido")
+
+    version = (settings.graph_api_version or "v21.0").strip()
+    phone_id = settings.whatsapp_cloud_phone_number_id.strip()
+    url = f"https://graph.facebook.com/{version}/{phone_id}/messages"
+    payload = {
+        "messaging_product": "whatsapp",
+        "to": phone,
+        "type": "text",
+        "text": {"preview_url": False, "body": text[:4000]},
+    }
+    headers = {
+        "Authorization": f"Bearer {settings.whatsapp_cloud_access_token.strip()}",
+        "Content-Type": "application/json",
+    }
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        response = await client.post(url, json=payload, headers=headers)
+    if response.status_code >= 400:
+        raise RuntimeError(f"WhatsApp HTTP {response.status_code}: {response.text[:400]}")
+    data = response.json()
+    messages = data.get("messages") or []
+    message_id = ""
+    if messages and isinstance(messages[0], dict):
+        message_id = str(messages[0].get("id") or "")
+    return {"ok": True, "whatsapp_message_id": message_id, "raw": data}
+
+
+def _extract_inbound_text(message: dict[str, Any]) -> str:
+    msg_type = str(message.get("type") or "").strip().lower()
+    if msg_type == "text":
+        return str((message.get("text") or {}).get("body") or "").strip()
+    if msg_type == "button":
+        return str((message.get("button") or {}).get("text") or "").strip()
+    if msg_type == "interactive":
+        interactive = message.get("interactive") or {}
+        for key in ("button_reply", "list_reply"):
+            reply = interactive.get(key) or {}
+            title = str(reply.get("title") or reply.get("id") or "").strip()
+            if title:
+                return title
+    # Ignore media/status-only for now
+    return ""
+
+
+def _iter_inbound_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
+    """Normalize Meta WA webhook into {phone, text, message_id} rows."""
+    rows: list[dict[str, str]] = []
+    if str(payload.get("object") or "") not in {
+        "whatsapp_business_account",
+        "whatsapp",
+    }:
+        return rows
+
+    for entry in payload.get("entry") or []:
+        for change in entry.get("changes") or []:
+            if str(change.get("field") or "") != "messages":
+                continue
+            value = change.get("value") or {}
+            if not isinstance(value, dict):
+                continue
+            for message in value.get("messages") or []:
+                if not isinstance(message, dict):
+                    continue
+                # Skip echoes from our own number when present
+                if str(message.get("from") or "") == str(
+                    (value.get("metadata") or {}).get("display_phone_number") or ""
+                ):
+                    continue
+                phone = normalize_wa_phone(str(message.get("from") or ""))
+                text = _extract_inbound_text(message)
+                mid = str(message.get("id") or "").strip()
+                if phone and text and mid:
+                    rows.append({"phone": phone, "text": text, "message_id": mid})
+    return rows
+
+
+async def process_whatsapp_webhook(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Handle WhatsApp Cloud webhook; auto-reply only for allowlisted phones."""
+    results: list[dict[str, Any]] = []
+    if not auto_reply_enabled():
+        return [{"skipped": "auto_reply_disabled"}]
+    if not whatsapp_cloud_ready()[0]:
+        return [{"skipped": "whatsapp_not_configured"}]
+    if not deepseek_configured():
+        return [{"skipped": "deepseek_not_configured"}]
+
+    for row in _iter_inbound_messages(payload):
+        phone = row["phone"]
+        mid = row["message_id"]
+        if _already_seen(mid):
+            results.append({"phone": phone, "skipped": "duplicate", "message_id": mid})
+            continue
+        _mark_seen(mid)
+        if not phone_allowed(phone):
+            logger.info("WhatsApp bot skip non-allowlisted phone=%s", phone)
+            results.append({"phone": phone, "skipped": "not_allowlisted", "message_id": mid})
+            continue
+        append_thread_turn(phone, "user", row["text"])
+        await schedule_auto_reply(phone)
+        results.append({"phone": phone, "queued": True, "message_id": mid})
+    return results
+
+
+async def schedule_auto_reply(phone: str) -> None:
+    key = normalize_wa_phone(phone)
+    if not key:
+        return
+    async with _debounce_lock:
+        deadline = time.monotonic() + DEBOUNCE_SECONDS
+        _debounce_deadline[key] = deadline
+        previous = _debounce_tasks.get(key)
+        if previous and not previous.done():
+            previous.cancel()
+
+        async def _runner() -> None:
+            try:
+                while True:
+                    async with _debounce_lock:
+                        due = _debounce_deadline.get(key, 0)
+                    wait_for = due - time.monotonic()
+                    if wait_for <= 0:
+                        break
+                    await asyncio.sleep(wait_for)
+                await run_auto_reply(key)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001
+                logger.exception("WhatsApp auto-reply failed phone=%s", key)
+            finally:
+                async with _debounce_lock:
+                    current = _debounce_tasks.get(key)
+                    if current is asyncio.current_task():
+                        _debounce_tasks.pop(key, None)
+
+        _debounce_tasks[key] = asyncio.create_task(_runner())
+
+
+async def run_auto_reply(phone: str) -> dict[str, Any]:
+    key = normalize_wa_phone(phone)
+    if not key:
+        return {"ok": False, "reason": "invalid_phone"}
+    if not phone_allowed(key):
+        return {"ok": False, "reason": "not_allowlisted"}
+    lock = _peer_locks.setdefault(key, asyncio.Lock())
+    async with lock:
+        history = thread_history(key)
+        inbound = ""
+        for turn in reversed(history):
+            if turn.get("role") == "user":
+                inbound = turn.get("content") or ""
+                break
+        if not inbound.strip():
+            return {"ok": False, "reason": "empty_inbound"}
+
+        db = SessionLocal()
+        try:
+            decision = await generate_instagram_reply(
+                db=db,
+                inbound_text=inbound,
+                item_type="message",
+                author_username=key,
+                thread_history=history[:-1] if history else [],
+                channel="whatsapp",
+            )
+        finally:
+            db.close()
+
+        action = str(decision.get("action") or "").strip().lower()
+        message = str(decision.get("message") or "").strip()
+        if action in {"skip", "escalate"} or not message:
+            return {
+                "ok": True,
+                "action": action or "skip",
+                "reason": decision.get("reason") or "",
+                "phone": key,
+            }
+
+        send_result = await send_whatsapp_text(to_phone=key, body=message)
+        append_thread_turn(key, "assistant", message)
+        return {
+            "ok": True,
+            "action": "reply",
+            "phone": key,
+            "whatsapp_message_id": send_result.get("whatsapp_message_id") or "",
+            "reason": decision.get("reason") or "",
+        }
+
+
+def is_whatsapp_webhook(payload: dict[str, Any]) -> bool:
+    obj = str(payload.get("object") or "").strip().lower()
+    return obj in {"whatsapp_business_account", "whatsapp"}

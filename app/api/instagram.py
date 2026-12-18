@@ -614,6 +614,12 @@ def verify_webhook(request: Request) -> Any:
 @router.post("/webhook")
 async def receive_webhook(payload: dict[str, Any]) -> dict[str, bool]:
     try:
+        from app.services import whatsapp_bot as wa_bot
+
+        if wa_bot.is_whatsapp_webhook(payload):
+            await wa_bot.process_whatsapp_webhook(payload)
+            return {"ok": True}
+
         await ig.process_webhook_payload(payload)
         if payload.get("object") == "page":
             from app.services import facebook as fb

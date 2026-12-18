@@ -110,6 +110,14 @@ class Settings(BaseSettings):
     instagram_admin_redirect: str = "http://localhost:5174/settings/instagram-knowledge"
     meta_webhook_verify_token: str = "blackcat-ig-verify"
     graph_api_version: str = "v21.0"
+    # WhatsApp Cloud API (post-checkout Google review invites). Empty phone/token = not ready.
+    whatsapp_cloud_app_id: str = ""
+    whatsapp_cloud_waba_id: str = ""
+    whatsapp_cloud_phone_number_id: str = ""
+    whatsapp_cloud_access_token: str = ""
+    # Inbound WhatsApp bot (webhook → DeepSeek). Comma-separated E.164 phones, digits ok.
+    whatsapp_auto_reply_enabled: bool = True
+    whatsapp_bot_allowlist: str = "56976357193"
     instagram_auto_reply_enabled: bool = True
     # Hold bot replies when a DM guest exceeds this follower count; email staff.
     instagram_influencer_min_followers: int = 20000

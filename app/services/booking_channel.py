@@ -60,7 +60,7 @@ def _parse_allowlist(raw: str) -> set[str]:
 
 
 def booking_allowed(*, channel: str, username: str | None) -> bool:
-    """Pilot gate: only listed Instagram/Facebook users can use FNS booking tools."""
+    """Pilot gate: only listed Instagram/Facebook/WhatsApp users can use FNS booking tools."""
     handle = str(username or "").strip().lower().lstrip("@")
     if not handle:
         return False
@@ -69,6 +69,17 @@ def booking_allowed(*, channel: str, username: str | None) -> bool:
         return handle in _parse_allowlist(settings.fns_booking_ig_allowlist)
     if ch in {"facebook", "fb", "messenger"}:
         return handle in _parse_allowlist(settings.fns_booking_fb_allowlist)
+    if ch in {"whatsapp", "wa"}:
+        # Reuse WhatsApp bot phone allowlist digits (e.g. 56976357193).
+        from app.services.google_review_invites import normalize_guest_phone
+
+        phone = normalize_guest_phone(handle)
+        allowed = {
+            normalize_guest_phone(part)
+            for part in str(getattr(settings, "whatsapp_bot_allowlist", "") or "").split(",")
+            if part.strip()
+        }
+        return bool(phone) and phone in allowed
     return False
 
 
@@ -801,6 +812,34 @@ def _reservation_document(reservation: dict[str, Any]) -> tuple[str, str]:
     return document, infer_document_type(document, doc_type)
 
 
+def _reservation_phone(reservation: dict[str, Any]) -> str:
+    """Best-effort guest phone from Motor reservation payload."""
+    customer = _reservation_customer(reservation)
+    telephone = customer.get("Telephone") or customer.get("Phone") or {}
+    if isinstance(telephone, list):
+        telephone = telephone[0] if telephone else {}
+    if isinstance(telephone, dict):
+        for key in ("PhoneNumber", "phone_number", "Number", "number", "Phone", "phone"):
+            value = str(telephone.get(key) or "").strip()
+            if value:
+                return value
+    for key in ("Telephone", "Phone", "PhoneNumber", "Mobile", "Celular"):
+        value = customer.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    # Some payloads nest phones under ResGlobalInfo / comments.
+    info = reservation.get("ResGlobalInfo") or {}
+    for key in ("Telephone", "Phone", "PhoneNumber"):
+        value = info.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        if isinstance(value, dict):
+            nested = str(value.get("PhoneNumber") or value.get("Number") or "").strip()
+            if nested:
+                return nested
+    return ""
+
+
 def _reservation_dates(reservation: dict[str, Any]) -> tuple[str, str]:
     info = reservation.get("ResGlobalInfo") or {}
     span = info.get("TimeSpan") or {}
@@ -824,6 +863,7 @@ def _normalize_booking_row(reservation: dict[str, Any]) -> dict[str, Any]:
         "end_date": end,
         "guest_first_name": first,
         "guest_last_name": last,
+        "guest_phone": _reservation_phone(reservation),
         "guest_document": document,
         "guest_document_type": doc_type,
         "guest_document_normalized": normalize_document(document),
