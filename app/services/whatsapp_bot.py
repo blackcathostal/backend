@@ -329,11 +329,27 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
                 )
             except Exception:  # noqa: BLE001
                 logger.exception("DeepSeek WhatsApp reply crashed phone=%s", key)
+                lowered = inbound.lower()
+                wants_booking = any(
+                    token in lowered
+                    for token in (
+                        "reserv",
+                        "fecha",
+                        "cupo",
+                        "matrimonial",
+                        "habitacion",
+                        "habitación",
+                        "check-in",
+                        "checkin",
+                    )
+                )
                 decision = {
                     "action": "reply",
                     "message": (
                         "Disculpa, tuve un problema técnico. "
                         "¿Me confirmas fechas de entrada/salida y para cuántas personas?"
+                        if wants_booking
+                        else "Disculpa, tuve un problema técnico. ¿Me repites tu consulta?"
                     ),
                     "reason": "deepseek_exception_fallback",
                 }

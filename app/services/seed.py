@@ -185,10 +185,12 @@ DEFAULT_COMMON_ANSWERS = [
     },
     {
         "topic": "parking",
-        "keywords": "estacionamiento,parking,auto,cupos",
+        "keywords": "estacionamiento,parking,auto,cupos,costo,extra,gratis",
         "question": "¿Cuentan con estacionamiento?",
         "answer_guide": (
-            "Sí, disponemos de estacionamiento con cupos limitados, sujeto a confirmación previa."
+            "Sí, disponemos de estacionamiento con cupos limitados, sujeto a confirmación previa. "
+            "No está incluido en la tarifa de habitación; el valor se confirma al reservar "
+            "(no inventes un monto si no está en el panel)."
         ),
         "sort_order": 7,
     },

@@ -16,7 +16,7 @@ from app.core.config import settings
 from app.services.booking_channel import booking_allowed
 from app.services.instagram_knowledge import DEEPSEEK_TOOLS, hostel_info_dict
 from app.services.mcp_sources import call_reply_tool
-from app.services.reply_context import set_reply_context
+from app.services.reply_context import get_reply_channel, set_reply_context
 
 SANTIAGO = ZoneInfo("America/Santiago")
 # Booking tools hit FNS several times (list/search/cancel/create); 70s left threads stuck.
@@ -48,12 +48,33 @@ _GREETING_ONLY_RE = re.compile(
     re.IGNORECASE,
 )
 # Chilean guests often write «hola valor» / «valor?» meaning prices — never treat as hello-only.
+# Do NOT match bare «costo/costos»: «¿hay costo extra?» after parking is an amenity fee ask.
 _PRICE_INTENT_RE = re.compile(
     r"("
-    r"\bvalor(?:es)?\b|\bprecios?\b|\btarifas?\b|\brates?\b|\bcostos?\b|\bcostes?\b|"
+    r"\bvalor(?:es)?\b|\bprecios?\b|\btarifas?\b|\brates?\b|\bcostes?\b|"
+    r"costo\s+de\s+(?:la\s+)?habitaci|"
     r"cu[aá]nto\s+(?:vale|sale|cuesta|cobran|es)|"
     r"how\s+much|price\s*list|nightly\s+rate|per\s+night|"
     r"quanto\s+(?:custa|fica)|pre[cç]o"
+    r")",
+    re.IGNORECASE,
+)
+# Follow-ups about amenity fees must NOT dump room rates.
+_AMENITY_FEE_FOLLOWUP_RE = re.compile(
+    r"("
+    r"(?:hay|tiene|tienen|con|sin)\s+(?:alg[uú]n\s+)?costo(?:\s+extra)?"
+    r"|costo\s+extra"
+    r"|es\s+gratis"
+    r"|cobran\s+(?:algo|por\s+(?:ello|eso|el|la))"
+    r"|cu[aá]nto\s+(?:cuesta|vale|sale)\s+(?:el\s+)?"
+    r"(?:estacionamiento|parking|desayuno|wifi|piscina)"
+    r")",
+    re.IGNORECASE,
+)
+_ROOM_PRICE_CONTEXT_RE = re.compile(
+    r"("
+    r"habitaci|matrimonial|suite|twin|triple|compartid|dormitor|\bcama\b|"
+    r"por\s+noche|\bnoche\b|tarifa|\bprecios?\b|\bvalor(?:es)?\b|\brates?\b"
     r")",
     re.IGNORECASE,
 )
@@ -404,6 +425,17 @@ _ANY_WA_TOKEN_RE = re.compile(
     r")",
     re.IGNORECASE,
 )
+# On WhatsApp channel, rewrite IG-style redirects; keep the booking summary.
+_REDIRECT_TO_WHATSAPP_RE = re.compile(
+    r"(?is)"
+    r"(?:te\s+paso|pasamos|derivo|derivamos)\s+(?:con|a)\s+whatsapp"
+    r"(?:\s+para\s+(?:dejarla|dejarlo|tomarla|tomarlo)\s*tomada?)?"
+    r"(?:\s+para\s+reservar)?"
+    r"|(?:escribe|escr[ií]benos|cont[aá]ctanos|contin[uú]a|sigue)\s+"
+    r"(?:por|en|via|vía)\s+whatsapp"
+    r"|por\s+whatsapp\s+para\s+(?:dejarla|dejarlo|tomarla|tomarlo|reservar)"
+    r"(?:\s+tomada)?"
+)
 
 
 def sanitize_outbound_message(message: str) -> str:
@@ -416,6 +448,16 @@ def sanitize_outbound_message(message: str) -> str:
         text = f"{text.strip()} {share}".strip()
     text = _RECEPTION_CLAIM_RE.sub(" ", text)
     return re.sub(r"\s{2,}", " ", re.sub(r"\n{3,}", "\n\n", text)).strip()
+
+
+def sanitize_whatsapp_channel_message(message: str) -> str:
+    """Rewrite «te paso a WhatsApp» when the guest is already on WhatsApp."""
+    text = _REDIRECT_TO_WHATSAPP_RE.sub(
+        "recepción la deja tomada a mano",
+        message or "",
+    )
+    text = re.sub(r"\s{2,}", " ", re.sub(r"\n{3,}", "\n\n", text)).strip(" ,;-")
+    return text
 
 
 def extract_whatsapp_link(message: str) -> tuple[str, str]:
@@ -987,7 +1029,128 @@ def _looks_like_price_question(text: str) -> bool:
     sample = _strip_ig_mentions(text or "")
     if not sample:
         return False
+    # «¿Hay costo extra?» after parking/wifi must go to FAQ tools, not room rates.
+    if _AMENITY_FEE_FOLLOWUP_RE.search(sample) and not _ROOM_PRICE_CONTEXT_RE.search(
+        sample
+    ):
+        return False
     return bool(_PRICE_INTENT_RE.search(sample))
+
+
+_SHARED_DORM_INFO_RE = re.compile(
+    r"("
+    r"(?:c[oó]mo\s+(?:son|es|funciona(?:n)?)|qu[eé]\s+(?:son|es|incluye|tal)|"
+    r"descripci[oó]n|detalles?\s+de|info(?:rmaci[oó]n)?\s+(?:de|sobre))"
+    r".{0,48}(?:compartid|dormitor|litera)"
+    r"|(?:compartid|dormitor|litera).{0,48}"
+    r"(?:c[oó]mo\s+(?:son|es|funciona(?:n)?)|qu[eé]\s+(?:son|es|incluye)|"
+    r"descripci[oó]n|detalles?)"
+    r"|habitaciones?\s+compartidas?\s+(?:como|c[oó]mo|qu[eé])"
+    r"|las\s+habitaciones?\s+compartidas?"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_shared_dorm_info(text: str) -> bool:
+    """True for «¿cómo son las compartidas?» — description, not a date booking ask."""
+    sample = _strip_ig_mentions(text or "")
+    if not sample:
+        return False
+    if _looks_like_reservation(sample) and re.search(
+        r"\d{1,2}[/-]\d{1,2}|\d{4}-\d{2}-\d{2}|del\s+\d+|al\s+\d+",
+        sample,
+        re.IGNORECASE,
+    ):
+        return False
+    return bool(_SHARED_DORM_INFO_RE.search(sample))
+
+
+def _shared_dorm_info_reply(db: Session, *, inbound_text: str) -> dict[str, Any]:
+    """Deterministic dorm FAQ — avoid FNS tool loops on description asks."""
+    from app.services.instagram_knowledge import search_common_answers, search_rooms
+
+    rows = search_common_answers(db, query=None)
+    dorm = next(
+        (
+            row
+            for row in rows
+            if str(row.get("topic") or "").strip().lower()
+            in {"dormitory", "compartida", "shared", "shared_dorm"}
+        ),
+        None,
+    )
+    if dorm is None:
+        dorm = next(
+            (
+                row
+                for row in rows
+                if "compart" in str(row.get("keywords") or "").lower()
+                and "tarifa" not in str(row.get("topic") or "").lower()
+                and "price" not in str(row.get("topic") or "").lower()
+                and "precio" not in str(row.get("topic") or "").lower()
+            ),
+            None,
+        )
+    answer = str((dorm or {}).get("answer") or (dorm or {}).get("answer_guide") or "").strip()
+    if not answer:
+        rooms = search_rooms(db)
+        shared = next(
+            (
+                room
+                for room in rooms
+                if "compart" in str(room.get("name") or "").lower()
+                or "compart" in str(room.get("type") or "").lower()
+            ),
+            None,
+        )
+        if shared:
+            price = int(shared.get("price_clp") or 0)
+            answer = (
+                f"Dormitorio compartido: cama individual "
+                f"{_format_clp(price)} por persona (noche), "
+                "wifi y desayuno incluidos. "
+                "Tenemos compartidas solo para hombres y solo para mujeres; ¿cuál requieres?"
+            )
+        else:
+            answer = (
+                "Dormitorio compartido por cama, con wifi y desayuno. "
+                "Tenemos compartidas solo para hombres y solo para mujeres; ¿cuál requieres?"
+            )
+    # Guest-facing: drop internal model notes from FAQ guide.
+    answer = re.sub(
+        r"\(no inventes[^)]*\)",
+        "",
+        answer,
+        flags=re.IGNORECASE,
+    )
+    answer = re.sub(
+        r"pregunta\s+cu[aá]l\s+requiere\s*\([^)]*\)\.?",
+        "¿cuál requieres?",
+        answer,
+        flags=re.IGNORECASE,
+    )
+    answer = re.sub(
+        r"\(no preguntes[^)]*\)\.?",
+        "",
+        answer,
+        flags=re.IGNORECASE,
+    )
+    answer = re.sub(
+        r"Para reservar una cama,\s*escribir por WhatsApp con fechas\.?",
+        "",
+        answer,
+        flags=re.IGNORECASE,
+    )
+    answer = re.sub(r"\s{2,}", " ", answer).strip()
+    return {
+        "action": "reply",
+        "message": answer,
+        "reason": "shared_dorm_faq",
+        "model": "rule:shared_dorm_faq",
+        "map_image_url": "",
+        "maps_url": "",
+    }
 
 
 def looks_like_hotel_inquiry(text: str) -> bool:
@@ -1871,6 +2034,8 @@ async def _run_reply_loop(
             already_wa = thread_already_shared_whatsapp(prior_assistant)
             reply_message = strip_unsolicited_goodbye(reply_message, guest_text=guest_blob)
             reply_message = sanitize_outbound_message(reply_message)
+            if str(get_reply_channel() or "").strip().lower() in {"whatsapp", "wa"}:
+                reply_message = sanitize_whatsapp_channel_message(reply_message)
             reply_message = strip_repeated_whatsapp_number(
                 reply_message, already_shared=already_wa
             )
@@ -1950,6 +2115,8 @@ async def generate_instagram_reply(
             is_follow_up=is_follow_up,
             prior=prior,
         )
+    if _looks_like_shared_dorm_info(inbound_text) and not is_public:
+        return _shared_dorm_info_reply(db, inbound_text=inbound_text)
     if _looks_like_greeting_only(inbound_text):
         return _human_greeting_reply(
             inbound_text=inbound_text,
@@ -2044,12 +2211,24 @@ async def generate_instagram_reply(
         if can_book and not public_ugc
         else ""
     )
+    whatsapp_channel_hint = (
+        "\n\nCanal actual: WhatsApp. Ya estás hablando con el huésped aquí. "
+        "NUNCA digas «te paso a WhatsApp», «escribe por WhatsApp» ni mandes wa.me. "
+        "Si falla create_room_booking / el motor: discúlpate, resume lo que quería "
+        "reservar y pide un dato faltante o confirma que recepción lo toma a mano. "
+        "Preguntas de info (compartidas, estacionamiento, costo extra, piscina): "
+        "usa get_hostel_info / search_common_answers / search_rooms y responde "
+        "ESA pregunta. No pidas fechas salvo que esté reservando."
+        if str(channel or "").strip().lower() in {"whatsapp", "wa"} and not is_public
+        else ""
+    )
     base, model, headers = _require_deepseek()
     messages: list[dict[str, Any]] = [
         {
             "role": "system",
             "content": system_prompt_for_reply(
-                distance_hint + ugc_hint + booking_hint, is_follow_up=is_follow_up
+                distance_hint + ugc_hint + booking_hint + whatsapp_channel_hint,
+                is_follow_up=is_follow_up,
             ),
         },
     ]
