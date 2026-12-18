@@ -321,7 +321,9 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
 
         action = str(decision.get("action") or "").strip().lower()
         message = str(decision.get("message") or "").strip()
-        if action in {"skip", "escalate"} or not message:
+        # skip = silence. escalate often still has guest-facing text (e.g. booking
+        # motor error) — always send that on WhatsApp so the chat does not freeze.
+        if action == "skip" or not message:
             return {
                 "ok": True,
                 "action": action or "skip",
@@ -333,7 +335,7 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
         append_thread_turn(key, "assistant", message)
         return {
             "ok": True,
-            "action": "reply",
+            "action": action or "reply",
             "phone": key,
             "whatsapp_message_id": send_result.get("whatsapp_message_id") or "",
             "reason": decision.get("reason") or "",
