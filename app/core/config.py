@@ -179,6 +179,8 @@ class Settings(BaseSettings):
     # Pilot allowlists for live FNS booking via IG/FB agents (comma-separated handles).
     fns_booking_ig_allowlist: str = "emkrypted"
     fns_booking_fb_allowlist: str = ""
+    # WhatsApp phones (digits, e.g. 56976357193) allowed to use FNS booking tools.
+    fns_booking_wa_allowlist: str = "56976357193"
     # Optional hard override CLP per 1 USD (0 = auto: FNS Maestros_Cambio, then public FX).
     fns_usd_clp_rate: float = 0.0
     # Billing portal (facturacion.cl) DTE API — BILLING_PORTAL_ENV=des|prod

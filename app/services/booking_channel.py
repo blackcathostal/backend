@@ -70,13 +70,18 @@ def booking_allowed(*, channel: str, username: str | None) -> bool:
     if ch in {"facebook", "fb", "messenger"}:
         return handle in _parse_allowlist(settings.fns_booking_fb_allowlist)
     if ch in {"whatsapp", "wa"}:
-        # Reuse WhatsApp bot phone allowlist digits (e.g. 56976357193).
         from app.services.google_review_invites import normalize_guest_phone
 
         phone = normalize_guest_phone(handle)
+        raw = ",".join(
+            [
+                str(getattr(settings, "fns_booking_wa_allowlist", "") or ""),
+                str(getattr(settings, "whatsapp_bot_allowlist", "") or ""),
+            ]
+        )
         allowed = {
             normalize_guest_phone(part)
-            for part in str(getattr(settings, "whatsapp_bot_allowlist", "") or "").split(",")
+            for part in raw.split(",")
             if part.strip()
         }
         return bool(phone) and phone in allowed

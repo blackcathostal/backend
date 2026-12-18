@@ -15,6 +15,8 @@ def set_reply_context(*, username: str | None, channel: str | None) -> None:
         ch = "instagram"
     if ch in {"fb", "messenger"}:
         ch = "facebook"
+    if ch in {"wa", "whatsapp"}:
+        ch = "whatsapp"
     _reply_channel.set(ch)
 
 
