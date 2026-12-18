@@ -443,156 +443,47 @@ async def create_booking(
     day_rates: list[dict[str, str]] | None = None,
     external_id: str | None = None,
 ) -> dict[str, Any]:
-    if not _motor_configured():
-        raise BookingChannelError("FNS Motor no está configurado en .env")
+    """Create booking via FNS admin extranet (Motor booking_json is not used)."""
+    import asyncio
+
+    from app.services.extranet_web_booking import create_booking_via_extranet
+    from app.services.reply_context import get_reply_channel
 
     start = str(start_date or "").strip()
     end = str(end_date or "").strip()
     room_code = str(room_type_code or "").strip()
-    rate_code = str(rate_plan_code or "").strip()
+    rate_code = str(rate_plan_code or "").strip() or "0"
     first = str(guest_first_name or "").strip()
     last = str(guest_last_name or "").strip()
-    document = str(guest_document or "").strip()
-    doc_type = infer_document_type(document, guest_document_type)
-    if not all([start, end, room_code, rate_code, first, last]):
+    if not all([start, end, room_code, first, last]):
         raise BookingChannelError(
-            "Faltan datos: fechas, habitación, tarifa, nombre y apellido del huésped"
+            "Faltan datos: fechas, habitación, nombre y apellido del huésped"
         )
-
-    total = str(amount_after_tax).strip()
-    if not total:
+    if not str(amount_after_tax).strip():
         raise BookingChannelError("Falta amount_after_tax")
-    # IG/FB bookings are stored in hostel CLP tariffs.
-    cur = (currency or "CLP").strip().upper() or "CLP"
-    booking_id = str(external_id or "").strip() or f"BC-{uuid.uuid4().hex[:12].upper()}"
-    adult_n = max(1, int(adults or 1))
-    child_n = max(0, int(children or 0))
-    unit_n = max(1, int(units or 1))
 
-    guest_counts: list[dict[str, str]] = [
-        {"Count": str(adult_n), "AgeQualifyingCode": "10"},
-    ]
-    if child_n:
-        guest_counts.append({"Count": str(child_n), "AgeQualifyingCode": "8"})
-
-    rate_plan: dict[str, Any] = {"RatePlanCode": rate_code}
-    if day_rates:
-        rate_plan["dayRates"] = [
-            {"day": str(d.get("day") or ""), "pnight": str(d.get("pnight") or "")}
-            for d in day_rates
-            if str(d.get("day") or "").strip()
-        ]
-
-    customer: dict[str, Any] = {
-        "PersonName": {
-            "GivenName": first,
-            "Surname": last,
-        },
-        # FNS listbooking exposes these as DocumentType + NIF.
-        "DocumentType": doc_type,
-        "NIF": document,
-    }
-    if guest_email.strip():
-        customer["Email"] = guest_email.strip()
-    if guest_phone.strip():
-        customer["Telephone"] = {"PhoneNumber": guest_phone.strip()}
-
-    body = {
-        "auth": {"channel_id": str(settings.fns_channel_id)},
-        "reserva": {
-            "TimeStamp": _now_stamp(),
-            "ResStatus": "Book",
-            "HotelReservations": {
-                "HotelReservation": {
-                    "CreateDateTime": _now_stamp(),
-                    "UniqueID": {"ID": booking_id},
-                    "RoomStays": {
-                        "RoomStay": [
-                            {
-                                "RoomTypes": {
-                                    "RoomType": {
-                                        "NumberOfUnits": str(unit_n),
-                                        "RoomTypeCode": room_code,
-                                    }
-                                },
-                                "RatePlans": {"RatePlan": rate_plan},
-                                "GuestCounts": {"GuestCount": guest_counts},
-                                "ResGuests": {
-                                    "ResGuest": {
-                                        "Profiles": {
-                                            "ProfileInfo": [
-                                                {"Profile": {"Customer": customer}}
-                                            ]
-                                        }
-                                    }
-                                },
-                                "Total": {
-                                    "AmountAfterTax": total,
-                                    "CurrencyCode": cur,
-                                },
-                            }
-                        ]
-                    },
-                    "ResGlobalInfo": {
-                        "TimeSpan": {"Start": start, "End": end},
-                        "Total": {
-                            "AmountAfterTax": total,
-                            "CurrencyCode": cur,
-                        },
-                        "BasicPropertyInfo": {
-                            "HotelCode": str(settings.fns_hotel_id),
-                        },
-                        "Remarks": remarks.strip() or "Reserva Instagram/Facebook Black Cat",
-                    },
-                }
-            },
-        },
-    }
-
-    url = _motor_url("/booking_json.php")
-    async with httpx.AsyncClient(timeout=60.0) as client:
-        response = await client.post(url, json=body, auth=_auth())
-    text = response.text
-    if response.status_code >= 400:
-        raise BookingChannelError(
-            f"Motor booking HTTP {response.status_code}",
-            details=text[:800],
-        )
-    try:
-        payload = response.json() if text.strip() else {}
-    except Exception:
-        payload = {"raw": text[:800]}
-
-    logger.info("FNS booking created external_id=%s status=%s", booking_id, response.status_code)
-    ota_id, fns_id = _extract_ota_and_fns_ids(payload)
-    if ota_id:
-        booking_id = ota_id
-    if not _motor_success(payload):
-        raise BookingChannelError(
-            _motor_error_text(payload) or "Motor no confirmó la reserva",
-            details=payload,
-        )
-    result = {
-        "ok": True,
-        "booking_id": booking_id,
-        "fns_id": fns_id,
-        "hotel_id": str(settings.fns_hotel_id),
-        "start_date": start,
-        "end_date": end,
-        "room_type_code": room_code,
-        "rate_plan_code": rate_code,
-        "amount_after_tax": total,
-        "currency": cur,
-        "guest_first_name": first,
-        "guest_last_name": last,
-        "guest_document": document,
-        "guest_document_type": doc_type,
-        "guest_document_normalized": normalize_document(document),
-        "guest": f"{first} {last}".strip(),
-        "status": "Book",
-        "motor_response": payload,
-    }
-    return result
+    return await asyncio.to_thread(
+        create_booking_via_extranet,
+        start_date=start,
+        end_date=end,
+        room_type_code=room_code,
+        rate_plan_code=rate_code,
+        amount_after_tax=amount_after_tax,
+        currency=currency,
+        units=units,
+        adults=adults,
+        children=children,
+        guest_first_name=first,
+        guest_last_name=last,
+        guest_document=guest_document,
+        guest_document_type=guest_document_type,
+        guest_email=guest_email,
+        guest_phone=guest_phone,
+        remarks=remarks,
+        day_rates=day_rates,
+        external_id=external_id,
+        channel=get_reply_channel(),
+    )
 
 
 def _bookings_path() -> Path:

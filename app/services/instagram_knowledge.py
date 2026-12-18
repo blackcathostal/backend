@@ -516,12 +516,15 @@ DEEPSEEK_TOOLS = [
         "function": {
             "name": "create_room_booking",
             "description": (
-                "Create a real FNSrooms booking. Only for authorized guests. "
-                "Ask for first/last name AND RUT or passport. "
+                "Create a real FNS admin (extranet) booking. Only for authorized guests. "
+                "Ask form fields first: first/last name, email, phone, RUT or passport, "
+                "dates and room type. "
                 "Call check_guest_bookings then search_room_availability first. "
                 "Need guest_document, dates, room_type_code, rate_plan_code, and "
                 "CLP amount_after_tax + day_rates_json from booking_* fields. "
+                "Pass guest_email and guest_phone when the guest gave them. "
                 "currency must be CLP. Confirm CLP total only (no USD). "
+                "On WhatsApp the system sends «Estoy creando tu reserva…» while creating. "
                 "If already_has_active_booking: for CHANGE use change_room_booking "
                 "or replace_existing=true (cancels old then creates). "
                 "NEVER use confirm_extra_booking for a change. "

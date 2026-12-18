@@ -20,8 +20,8 @@ from app.services.reply_context import get_reply_channel, set_reply_context
 
 SANTIAGO = ZoneInfo("America/Santiago")
 # Booking tools hit FNS several times (list/search/cancel/create); 70s left threads stuck.
-REPLY_LOOP_TIMEOUT_SECONDS = 140.0
-BOOKING_TOOL_TIMEOUT_SECONDS = 95.0
+REPLY_LOOP_TIMEOUT_SECONDS = 180.0
+BOOKING_TOOL_TIMEOUT_SECONDS = 120.0
 DEFAULT_TOOL_TIMEOUT_SECONDS = 35.0
 _BOOKING_TOOL_NAMES = {
     "search_room_availability",
@@ -30,6 +30,31 @@ _BOOKING_TOOL_NAMES = {
     "cancel_room_booking",
     "change_room_booking",
 }
+async def _notify_whatsapp_booking_progress() -> bool:
+    """Send a short in-progress WhatsApp note before create/change tools run.
+
+    Returns True if a message was sent (caller should avoid duplicates in the same loop).
+    """
+    channel = str(get_reply_channel() or "").strip().lower()
+    if channel not in {"whatsapp", "wa"}:
+        return False
+    phone = str(get_reply_username() or "").strip()
+    if not phone:
+        return False
+    try:
+        from app.services.whatsapp_bot import send_whatsapp_text
+
+        await send_whatsapp_text(
+            to_phone=phone,
+            body=(
+                "Estoy creando tu reserva… "
+                "Dame un momento mientras la registro en el sistema."
+            ),
+        )
+        return True
+    except Exception:
+        # Never block booking if the interim ping fails.
+        return False
 _RESERVATION_RE = re.compile(
     r"("
     r"reserv(?:a|ar|ame|arme|anos|arte|aste|astes|ó|o|amos|aron)?"
@@ -1745,6 +1770,7 @@ async def _run_reply_loop(
     room_photo_urls: list[str] = []
     last_fns_availability: dict[str, Any] | None = None
     availability_nudge_sent = False
+    wa_booking_progress_sent = False
 
     async with httpx.AsyncClient(timeout=45.0) as client:
         for _ in range(4):
@@ -1784,6 +1810,13 @@ async def _run_reply_loop(
                     fn = call.get("function") or {}
                     name = fn.get("name") or ""
                     args = _parse_tool_args(fn.get("arguments"))
+                    if (
+                        not wa_booking_progress_sent
+                        and name in {"create_room_booking", "change_room_booking"}
+                    ):
+                        wa_booking_progress_sent = (
+                            await _notify_whatsapp_booking_progress()
+                        )
                     tool_timeout = (
                         BOOKING_TOOL_TIMEOUT_SECONDS
                         if name in _BOOKING_TOOL_NAMES
@@ -2161,11 +2194,15 @@ async def generate_instagram_reply(
         else ""
     )
     booking_hint = (
-        "\n\nEste huésped SÍ puede reservar por API FNSrooms. "
-        "Si pide reserva/disponibilidad: pide fechas, personas, nombre, apellido "
-        "y RUT o número de pasaporte. "
+        "\n\nEste huésped SÍ puede reservar (FNS admin / extranet). "
+        "Si pide reserva/disponibilidad: pide los datos del formulario: "
+        "fechas, tipo de habitación/personas, nombre, apellido, "
+        "email, teléfono y RUT o número de pasaporte. "
         "Pasaporte: pide número de pasaporte + nombre completo. "
         "RUT: basta el número. "
+        "No llames create_room_booking hasta tener al menos "
+        "nombre, apellido, documento y fechas; pide email y teléfono "
+        "si faltan (mejor con ambos). "
         "REGLA CLAVE: en cuanto el huésped dé identidad, "
         "ANTES de create_room_booking llama SIEMPRE check_guest_bookings "
         "(con esos datos). No crees sin haber buscado si ya tiene reserva sin usar. "
@@ -2175,7 +2212,7 @@ async def generate_instagram_reply(
         "muéstrale booking_summaries "
         "(«encontré reserva a nombre de X del día Y al Z, ¿es esa?») → "
         "solo si dice sí, cancel/change con guest_confirmed=true. "
-        "Orden tipico: identidad → check_guest_bookings → "
+        "Orden tipico: datos del formulario → check_guest_bookings → "
         "search_room_availability → create_room_booking. "
         "Si pide cancelar/anular/borrar la reserva («cancélala», «ya no la necesito»): "
         "OBLIGATORIO check_guest_bookings + cancel_room_booking. "
@@ -2214,7 +2251,11 @@ async def generate_instagram_reply(
     whatsapp_channel_hint = (
         "\n\nCanal actual: WhatsApp. Ya estás hablando con el huésped aquí. "
         "NUNCA digas «te paso a WhatsApp», «escribe por WhatsApp» ni mandes wa.me. "
-        "Si falla create_room_booking / el motor: discúlpate, resume lo que quería "
+        "Al reservar: primero pide los datos del formulario "
+        "(nombre, apellido, email, teléfono, RUT/pasaporte, fechas, habitación). "
+        "Cuando vayas a create_room_booking el sistema envía solo "
+        "«Estoy creando tu reserva…»; tú no repitas ese aviso. "
+        "Si falla create_room_booking: discúlpate, resume lo que quería "
         "reservar y pide un dato faltante o confirma que recepción lo toma a mano. "
         "Preguntas de info (compartidas, estacionamiento, costo extra, piscina): "
         "usa get_hostel_info / search_common_answers / search_rooms y responde "

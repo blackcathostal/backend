@@ -989,7 +989,7 @@ async def _create_and_remember_booking(
         guest_document_type=guest_document_type,
         guest_email=guest_email,
         guest_phone=guest_phone,
-        remarks=remarks or "Reserva Instagram/Facebook Black Cat (CLP)",
+        remarks=remarks or "Reserva Black Cat bot (CLP, extranet)",
         day_rates=day_rates or [],
     )
     remember_channel_booking(
@@ -1064,8 +1064,13 @@ def _remarks_with_shared_dorm_preference(
 @mcp.tool(
     name="create_room_booking",
     description=(
-        "Crea una reserva real en FNSrooms Motor. Solo para huéspedes autorizados. "
-        "Antes: check_guest_bookings y search_room_availability. "
+        "Crea una reserva real en FNS admin (extranet Crear reserva). "
+        "Solo para huéspedes autorizados. "
+        "Antes de llamar: pide nombre, apellido, email, teléfono, "
+        "RUT o pasaporte, fechas y tipo de habitación; "
+        "luego check_guest_bookings y search_room_availability. "
+        "En WhatsApp, mientras corre, el sistema avisa "
+        "«Estoy creando tu reserva…». "
         "Si la habitación es compartida (22851/22853): OBLIGATORIO "
         "shared_dorm_preference=men|women "
         "(«Tenemos compartidas solo para hombres y solo para mujeres; ¿cuál requieres?»). "
@@ -1186,7 +1191,7 @@ async def create_room_booking_tool(
                 guest_email=guest_email,
                 guest_phone=guest_phone,
                 remarks=remarks
-                or f"Reemplazo reserva(s) {', '.join(cancelled_ids)} Instagram/Facebook",
+                or f"Reemplazo reserva(s) {', '.join(cancelled_ids)} Black Cat bot",
                 day_rates_json=day_rates_json,
             )
             return {
@@ -1518,7 +1523,7 @@ async def change_room_booking_tool(
             guest_email=guest_email,
             guest_phone=guest_phone,
             remarks=remarks
-            or f"Cambio de reserva (reemplaza {old_id}) Instagram/Facebook Black Cat",
+            or f"Cambio de reserva (reemplaza {old_id}) Black Cat bot",
             day_rates_json=day_rates_json,
         )
     except BookingChannelError as exc:

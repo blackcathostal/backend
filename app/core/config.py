@@ -117,7 +117,7 @@ class Settings(BaseSettings):
     whatsapp_cloud_access_token: str = ""
     # Inbound WhatsApp bot (webhook → DeepSeek). Comma-separated E.164 phones, digits ok.
     whatsapp_auto_reply_enabled: bool = True
-    whatsapp_bot_allowlist: str = "56976357193"
+    whatsapp_bot_allowlist: str = "56976357193,56940906403"
     instagram_auto_reply_enabled: bool = True
     # Hold bot replies when a DM guest exceeds this follower count; email staff.
     instagram_influencer_min_followers: int = 20000
@@ -180,7 +180,7 @@ class Settings(BaseSettings):
     fns_booking_ig_allowlist: str = "emkrypted"
     fns_booking_fb_allowlist: str = ""
     # WhatsApp phones (digits, e.g. 56976357193) allowed to use FNS booking tools.
-    fns_booking_wa_allowlist: str = "56976357193"
+    fns_booking_wa_allowlist: str = "56976357193,56940906403"
     # Optional hard override CLP per 1 USD (0 = auto: FNS Maestros_Cambio, then public FX).
     fns_usd_clp_rate: float = 0.0
     # Billing portal (facturacion.cl) DTE API — BILLING_PORTAL_ENV=des|prod
