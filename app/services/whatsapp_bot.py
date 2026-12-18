@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -330,7 +331,13 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
             except Exception:  # noqa: BLE001
                 logger.exception("DeepSeek WhatsApp reply crashed phone=%s", key)
                 lowered = inbound.lower()
-                wants_booking = any(
+                looks_like_guest_data = bool(
+                    re.search(
+                        r"(@|\d{7,}|rut|pasaporte|\.com\b|\.cl\b)",
+                        lowered,
+                    )
+                )
+                wants_booking = looks_like_guest_data or any(
                     token in lowered
                     for token in (
                         "reserv",
@@ -343,14 +350,32 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
                         "checkin",
                     )
                 )
+                prior = history[:-1] if history else []
+                prior_blob = " ".join(
+                    str(t.get("content") or "") for t in prior[-6:]
+                ).lower()
+                already_quoted = any(
+                    token in prior_blob
+                    for token in ("matrimonial", "compart", "cupo", "$", "clp")
+                )
+                if looks_like_guest_data and already_quoted:
+                    message = (
+                        "Disculpa, el sistema de reservas falló al guardar. "
+                        "Ya tengo tus datos; dame un momento y reintento, "
+                        "o confirma si quieres que recepción la tome a mano."
+                    )
+                elif wants_booking:
+                    message = (
+                        "Disculpa, tuve un problema técnico al procesar la reserva. "
+                        "¿Me confirmas fechas de entrada/salida y para cuántas personas?"
+                    )
+                else:
+                    message = (
+                        "Disculpa, tuve un problema técnico. ¿Me repites tu consulta?"
+                    )
                 decision = {
                     "action": "reply",
-                    "message": (
-                        "Disculpa, tuve un problema técnico. "
-                        "¿Me confirmas fechas de entrada/salida y para cuántas personas?"
-                        if wants_booking
-                        else "Disculpa, tuve un problema técnico. ¿Me repites tu consulta?"
-                    ),
+                    "message": message,
                     "reason": "deepseek_exception_fallback",
                 }
         finally:

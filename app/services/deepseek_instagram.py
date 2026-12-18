@@ -2319,6 +2319,17 @@ async def generate_instagram_reply(
             timeout=REPLY_LOOP_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError as exc:
+        # WhatsApp: never raise on timeout — return a recoverable guest message.
+        if str(channel or "").strip().lower() in {"whatsapp", "wa"}:
+            return {
+                "action": "reply",
+                "message": (
+                    "Disculpa, la reserva está tardando más de lo normal. "
+                    "Ya recibí tu mensaje; en un momento reintento guardar "
+                    "o te confirmo por aquí."
+                ),
+                "reason": "reply_loop_timeout_whatsapp",
+            }
         raise DeepSeekError(
             "DeepSeek tardó demasiado y se canceló para no dejar el inbox pegado"
         ) from exc

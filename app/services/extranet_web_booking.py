@@ -10,10 +10,12 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Callable
 
+import httpx
 from bs4 import BeautifulSoup
 
 from app.core.config import settings
@@ -26,6 +28,44 @@ from app.services.extranet_web_client import ExtranetWebClient, ExtranetWebError
 from app.services.reply_context import get_reply_channel
 
 logger = logging.getLogger(__name__)
+
+
+def _request_with_retries(
+    do_request: Callable[[], httpx.Response],
+    *,
+    label: str,
+    attempts: int = 4,
+) -> httpx.Response:
+    """Retry transient FNS upstream failures (503 no healthy upstream)."""
+    last: httpx.Response | None = None
+    for attempt in range(1, max(1, attempts) + 1):
+        try:
+            response = do_request()
+        except httpx.HTTPError as exc:
+            if attempt >= attempts:
+                raise BookingChannelError(
+                    f"FNS admin sin respuesta en {label}",
+                    details=str(exc),
+                ) from exc
+            time.sleep(min(8, attempt * 1.5))
+            continue
+        last = response
+        if response.status_code != 503 and "no healthy upstream" not in (
+            response.text or ""
+        ).lower():
+            return response
+        logger.warning(
+            "FNS admin %s attempt %s/%s status=%s",
+            label,
+            attempt,
+            attempts,
+            response.status_code,
+        )
+        if attempt >= attempts:
+            break
+        time.sleep(min(8, attempt * 1.5))
+    assert last is not None
+    return last
 
 # Source-channel option values from admin Crear reserva (`res_canal` / #r_can).
 _CHANNEL_WHATSAPP = "740"
@@ -156,10 +196,13 @@ def _open_create_form(client: ExtranetWebClient) -> tuple[str, dict[str, str]]:
         )
     http = client._ensure_client()
     nav.update({"accion": "Crear", "var1": property_id, "estoy": "Reservas"})
-    response = http.post(
-        f"{client.base_url}/es/Reservas",
-        data=nav,
-        headers={"Referer": f"{client.base_url}/es/Reservas"},
+    response = _request_with_retries(
+        lambda: http.post(
+            f"{client.base_url}/es/Reservas",
+            data=nav,
+            headers={"Referer": f"{client.base_url}/es/Reservas"},
+        ),
+        label="open_create_form",
     )
     if response.status_code >= 400:
         raise BookingChannelError(
@@ -189,20 +232,23 @@ def _load_desglose(
     usuario_id: str,
 ) -> str:
     http = client._ensure_client()
-    response = http.post(
-        f"{client.base_url}/ajax/recarga_creardesglose_reserva.php",
-        data={
-            "accion_php": "Crear",
-            "lang": "es",
-            "num_hab": "1",
-            "alojamiento_id": property_id,
-            "f_entrada": start_admin,
-            "f_salida": end_admin,
-            "r_can": canal,
-            "r_emp_id": "",
-            "usuario_id": usuario_id or "5406",
-        },
-        headers=_ajax_headers(client),
+    response = _request_with_retries(
+        lambda: http.post(
+            f"{client.base_url}/ajax/recarga_creardesglose_reserva.php",
+            data={
+                "accion_php": "Crear",
+                "lang": "es",
+                "num_hab": "1",
+                "alojamiento_id": property_id,
+                "f_entrada": start_admin,
+                "f_salida": end_admin,
+                "r_can": canal,
+                "r_emp_id": "",
+                "usuario_id": usuario_id or "5406",
+            },
+            headers=_ajax_headers(client),
+        ),
+        label="load_desglose",
     )
     if response.status_code >= 400 or not response.text.strip():
         raise BookingChannelError(
@@ -224,24 +270,27 @@ def _load_room_campos(
     adults: int,
 ) -> dict[str, Any]:
     http = client._ensure_client()
-    response = http.get(
-        f"{client.base_url}/ajax/recarga_form_campos_desglose_creacion.php",
-        params={
-            "lang": "es",
-            "moneda_id": "4",
-            "detail_id": "1",
-            "tipo_habitacion_id": room_type_code,
-            "inicio": start_admin,
-            "fin": end_admin,
-            "alojamiento_id": property_id,
-            "r_can": canal,
-            "usuario_id": usuario_id or "5406",
-            "r_emp_id": "",
-            "regimen_id": "1",
-            "ocupacion": str(max(1, adults)),
-            "oferta_id": "0",
-        },
-        headers=_ajax_headers(client),
+    response = _request_with_retries(
+        lambda: http.get(
+            f"{client.base_url}/ajax/recarga_form_campos_desglose_creacion.php",
+            params={
+                "lang": "es",
+                "moneda_id": "4",
+                "detail_id": "1",
+                "tipo_habitacion_id": room_type_code,
+                "inicio": start_admin,
+                "fin": end_admin,
+                "alojamiento_id": property_id,
+                "r_can": canal,
+                "usuario_id": usuario_id or "5406",
+                "r_emp_id": "",
+                "regimen_id": "1",
+                "ocupacion": str(max(1, adults)),
+                "oferta_id": "0",
+            },
+            headers=_ajax_headers(client),
+        ),
+        label="load_room_campos",
     )
     if response.status_code >= 400:
         raise BookingChannelError(
@@ -516,13 +565,17 @@ def create_booking_via_extranet(
             )
 
             http = client._ensure_client()
-            response = http.post(
-                f"{client.base_url}/es/Reservas",
-                data=payload,
-                headers={
-                    "Referer": f"{client.base_url}/es/Reservas",
-                    "Origin": client.base_url,
-                },
+            response = _request_with_retries(
+                lambda: http.post(
+                    f"{client.base_url}/es/Reservas",
+                    data=payload,
+                    headers={
+                        "Referer": f"{client.base_url}/es/Reservas",
+                        "Origin": client.base_url,
+                    },
+                ),
+                label="guardar_reserva",
+                attempts=5,
             )
             body = response.text
             err = _looks_like_save_error(body)
