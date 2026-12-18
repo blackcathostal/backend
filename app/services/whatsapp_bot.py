@@ -280,6 +280,16 @@ async def schedule_auto_reply(phone: str) -> None:
                 raise
             except Exception:  # noqa: BLE001
                 logger.exception("WhatsApp auto-reply failed phone=%s", key)
+                try:
+                    await send_whatsapp_text(
+                        to_phone=key,
+                        body=(
+                            "Disculpa, tuve un problema al procesar tu mensaje. "
+                            "¿Me das las fechas de entrada y salida para ayudarte a reservar?"
+                        ),
+                    )
+                except Exception:  # noqa: BLE001
+                    logger.exception("WhatsApp fallback send failed phone=%s", key)
             finally:
                 async with _debounce_lock:
                     current = _debounce_tasks.get(key)
@@ -308,14 +318,25 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
 
         db = SessionLocal()
         try:
-            decision = await generate_instagram_reply(
-                db=db,
-                inbound_text=inbound,
-                item_type="message",
-                author_username=key,
-                thread_history=history[:-1] if history else [],
-                channel="whatsapp",
-            )
+            try:
+                decision = await generate_instagram_reply(
+                    db=db,
+                    inbound_text=inbound,
+                    item_type="message",
+                    author_username=key,
+                    thread_history=history[:-1] if history else [],
+                    channel="whatsapp",
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception("DeepSeek WhatsApp reply crashed phone=%s", key)
+                decision = {
+                    "action": "reply",
+                    "message": (
+                        "Disculpa, tuve un problema técnico. "
+                        "¿Me confirmas fechas de entrada/salida y para cuántas personas?"
+                    ),
+                    "reason": "deepseek_exception_fallback",
+                }
         finally:
             db.close()
 
@@ -324,12 +345,24 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
         # skip = silence. escalate often still has guest-facing text (e.g. booking
         # motor error) — always send that on WhatsApp so the chat does not freeze.
         if action == "skip" or not message:
-            return {
-                "ok": True,
-                "action": action or "skip",
-                "reason": decision.get("reason") or "",
-                "phone": key,
-            }
+            # Never freeze a reservation ask with silence.
+            lowered = inbound.lower()
+            if any(
+                token in lowered
+                for token in ("reserv", "matrimonial", "habitacion", "habitación", "cupo", "fecha")
+            ):
+                message = (
+                    "Para avanzar con la reserva necesito check-in, check-out "
+                    "y cantidad de personas. ¿Me las confirmas?"
+                )
+                action = "reply"
+            else:
+                return {
+                    "ok": True,
+                    "action": action or "skip",
+                    "reason": decision.get("reason") or "",
+                    "phone": key,
+                }
 
         send_result = await send_whatsapp_text(to_phone=key, body=message)
         append_thread_turn(key, "assistant", message)
