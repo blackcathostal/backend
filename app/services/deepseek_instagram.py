@@ -618,6 +618,9 @@ def system_prompt_for_reply(extra: str = "", *, is_follow_up: bool = False) -> s
         "No digas USD. Nunca digas «por ahí». "
         "Compartida: di «Tenemos compartidas solo para hombres y solo para mujeres; "
         "¿cuál requieres?» (no preguntes orientación ni fuerces «¿eres hombre o mujer?»).\n"
+        "- Si FNS dice sin cupo para las fechas pedidas: dilo claro y pregunta "
+        "otras fechas. NO te quedes pidiendo el mismo tipo (ej. matrimonial) en loop; "
+        "no reconsultes las mismas fechas si el huésped solo repite el tipo de pieza.\n"
         "- Disponibilidad/cupo: OBLIGATORIO search_room_availability (FNS) antes de "
         "afirmar. NUNCA inventes cupo, «sí hay después» ni otras fechas sin consultar "
         "FNS de nuevo. Si FNS dice NO HAY CUPO, dilo y no lo contradigas.\n"
@@ -1799,11 +1802,22 @@ async def _run_reply_loop(
                                 else f"Sí hay cupo para {start} al {end}."
                             )
                             reason = reason or "fns_available_enforced"
-                    elif _POSITIVE_AVAIL_RE.search(reply_message or ""):
+                    elif (
+                        _POSITIVE_AVAIL_RE.search(reply_message or "")
+                        or _AVAILABILITY_CLAIM_RE.search(reply_message or "")
+                        or not (reply_message or "").strip()
+                    ):
+                        # Avoid looping on the same room type (e.g. "matrimonial")
+                        # when FNS already said those dates are sold out.
                         if start and end:
-                            reply_message = f"No hay cupo para {start} → {end}."
+                            reply_message = (
+                                f"No hay cupo para {start} → {end}. "
+                                "¿Probamos otras fechas?"
+                            )
                         else:
-                            reply_message = "No hay cupo para esas fechas."
+                            reply_message = (
+                                "No hay cupo para esas fechas. ¿Probamos otras fechas?"
+                            )
                         reason = reason or "fns_no_availability_enforced"
             map_image_url = ""
             maps_url = ""
