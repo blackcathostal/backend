@@ -269,8 +269,10 @@ class ExtranetWebClient:
         host, port, user, password = self._imap_settings()
         deadline = time.time() + self.imap_timeout_sec
         seen: set[str] = set()
-        # Prefer newest matching mail; allow a few minutes of clock skew.
-        min_ts = since_ts - 120
+        # Prefer newest matching mail. FNS often reuses the gate without sending a
+        # brand-new message; accept validation mails from the last 12 hours.
+        min_ts = min(since_ts - 120, time.time() - 12 * 3600)
+        latest_fallback = ""
         while time.time() < deadline:
             mail = imaplib.IMAP4_SSL(host, port)
             try:
@@ -288,26 +290,36 @@ class ExtranetWebClient:
                     if "valid" not in subject and "acceso" not in subject:
                         continue
                     date_hdr = msg.get("Date") or ""
+                    msg_ts = 0.0
                     try:
                         msg_dt = parsedate_to_datetime(date_hdr)
                         msg_ts = msg_dt.timestamp()
-                        if msg_ts + 10 < min_ts:
-                            continue
                     except Exception:
                         pass
                     body = self._message_body(msg)
                     # HTML may repeat the same href; take first fresh token URL.
                     for link in TOKEN_URL_RE.findall(body):
-                        if link not in seen:
-                            seen.add(link)
-                            logger.info("FNS validation token found in mail subject=%s", subject[:80])
-                            return link
+                        if link in seen:
+                            continue
+                        seen.add(link)
+                        if not latest_fallback:
+                            latest_fallback = link
+                        if msg_ts and msg_ts + 10 < min_ts:
+                            continue
+                        logger.info(
+                            "FNS validation token found in mail subject=%s",
+                            subject[:80],
+                        )
+                        return link
             finally:
                 try:
                     mail.logout()
                 except Exception:
                     pass
             time.sleep(4)
+        if latest_fallback:
+            logger.info("FNS validation falling back to newest token in inbox")
+            return latest_fallback
         return ""
 
     def _approve_email_validation(self, *, since_ts: float) -> str:

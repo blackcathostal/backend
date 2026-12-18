@@ -471,8 +471,20 @@ def create_booking_via_extranet(
         offer_id = "0"
 
     try:
-        with ExtranetWebClient() as client:
-            client.ensure_session()
+        # Keep IMAP wait short: a long email-gate poll freezes the WhatsApp reply loop.
+        with ExtranetWebClient(imap_timeout_sec=45) as client:
+            try:
+                client.ensure_session()
+            except ExtranetWebError as exc:
+                msg = str(exc)
+                if "validación por correo" in msg.lower() or "imap" in msg.lower():
+                    raise BookingChannelError(
+                        "FNS admin pide validar el acceso por correo (IP). "
+                        "No pude completar esa validación a tiempo; "
+                        "reintentá en un minuto o que recepción cree la reserva a mano.",
+                        details=getattr(exc, "details", None),
+                    ) from exc
+                raise
             create_html, fields = _open_create_form(client)
             property_id = str(
                 fields.get("res_alojamiento")
@@ -484,31 +496,48 @@ def create_booking_via_extranet(
                 or str(fields.get("usuario_id") or "").strip()
                 or "5406"
             )
-            _load_desglose(
-                client,
-                property_id=property_id,
-                start_admin=start_admin,
-                end_admin=end_admin,
-                canal=canal,
-                usuario_id=usuario_id,
-            )
-            campos = _load_room_campos(
-                client,
-                property_id=property_id,
-                room_type_code=room_code,
-                start_admin=start_admin,
-                end_admin=end_admin,
-                canal=canal,
-                usuario_id=usuario_id,
-                adults=adults if room_code not in {"22851", "22853"} else 1,
-            )
-            physical_room = _pick_physical_room(campos, room_code)
-            _check_localizador(
-                client,
-                property_id=property_id,
-                localizador=str(fields.get("res_localizador") or ""),
-                usuario_id=usuario_id,
-            )
+            # Desglose/campos AJAX can return 503 while the main Reservas page works.
+            # Prefer live AJAX; if upstream is unhealthy, continue with assembled fields.
+            physical_room = ""
+            try:
+                _load_desglose(
+                    client,
+                    property_id=property_id,
+                    start_admin=start_admin,
+                    end_admin=end_admin,
+                    canal=canal,
+                    usuario_id=usuario_id,
+                )
+                campos = _load_room_campos(
+                    client,
+                    property_id=property_id,
+                    room_type_code=room_code,
+                    start_admin=start_admin,
+                    end_admin=end_admin,
+                    canal=canal,
+                    usuario_id=usuario_id,
+                    adults=adults if room_code not in {"22851", "22853"} else 1,
+                )
+                physical_room = _pick_physical_room(campos, room_code)
+            except BookingChannelError as exc:
+                details = str(getattr(exc, "details", "") or "")
+                if "503" not in str(exc) and "503" not in details and "no healthy upstream" not in details.lower():
+                    raise
+                logger.warning(
+                    "FNS desglose/campos AJAX unavailable; assembling GuardarReserva payload directly: %s",
+                    exc,
+                )
+            try:
+                _check_localizador(
+                    client,
+                    property_id=property_id,
+                    localizador=str(fields.get("res_localizador") or ""),
+                    usuario_id=usuario_id,
+                )
+            except BookingChannelError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("FNS localizador check skipped: %s", exc)
 
             comment = (
                 remarks.strip()
@@ -565,24 +594,63 @@ def create_booking_via_extranet(
             )
 
             http = client._ensure_client()
-            response = _request_with_retries(
-                lambda: http.post(
-                    f"{client.base_url}/es/Reservas",
-                    data=payload,
-                    headers={
-                        "Referer": f"{client.base_url}/es/Reservas",
-                        "Origin": client.base_url,
-                    },
-                ),
-                label="guardar_reserva",
-                attempts=5,
-            )
+
+            def _post_guardar(data: dict[str, str]) -> httpx.Response:
+                return _request_with_retries(
+                    lambda: http.post(
+                        f"{client.base_url}/es/Reservas",
+                        data=data,
+                        headers={
+                            "Referer": f"{client.base_url}/es/Reservas",
+                            "Origin": client.base_url,
+                        },
+                    ),
+                    label="guardar_reserva",
+                    attempts=5,
+                )
+
+            response = _post_guardar(payload)
             body = response.text
+            if response.status_code < 400 and ExtranetWebClient._looks_like_email_gate(body):
+                logger.warning(
+                    "FNS email gate on GuardarReserva; approving via IMAP and retrying once"
+                )
+                try:
+                    client._approve_email_validation(since_ts=time.time() - 300)
+                    client.ensure_session(force_login=True)
+                    create_html, fields = _open_create_form(client)
+                    payload.update(
+                        {
+                            "session_reserva_control": str(
+                                fields.get("session_reserva_control")
+                                or payload.get("session_reserva_control")
+                                or ""
+                            ),
+                            "channel_id": str(
+                                fields.get("channel_id") or payload.get("channel_id") or ""
+                            ),
+                        }
+                    )
+                    response = _post_guardar(payload)
+                    body = response.text
+                except ExtranetWebError as exc:
+                    raise BookingChannelError(
+                        "FNS admin pidió validación por correo al guardar y no pude "
+                        "completarla a tiempo. Reintentá en un minuto.",
+                        details=getattr(exc, "details", None),
+                    ) from exc
+
             err = _looks_like_save_error(body)
             if response.status_code >= 400:
                 raise BookingChannelError(
                     f"GuardarReserva HTTP {response.status_code}",
                     details=body[:600],
+                )
+            if ExtranetWebClient._looks_like_email_gate(body):
+                raise BookingChannelError(
+                    "FNS admin pidió validación por correo al guardar. "
+                    "Hay que autorizar el acceso (IMAP) y reintentar la reserva.",
+                    details=body[:400],
                 )
             if err:
                 raise BookingChannelError(err, details=body[:600])

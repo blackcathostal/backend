@@ -337,7 +337,13 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
                         lowered,
                     )
                 )
-                wants_booking = looks_like_guest_data or any(
+                looks_like_confirm = bool(
+                    re.search(
+                        r"\b(si|sí|ok|okay|dale|listo|confirmo|confirmad[oa]|dejal[ao]|házla|hazla)\b",
+                        lowered,
+                    )
+                )
+                wants_booking = looks_like_guest_data or looks_like_confirm or any(
                     token in lowered
                     for token in (
                         "reserv",
@@ -352,17 +358,25 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
                 )
                 prior = history[:-1] if history else []
                 prior_blob = " ".join(
-                    str(t.get("content") or "") for t in prior[-6:]
+                    str(t.get("content") or "") for t in prior[-8:]
                 ).lower()
                 already_quoted = any(
                     token in prior_blob
-                    for token in ("matrimonial", "compart", "cupo", "$", "clp")
+                    for token in (
+                        "matrimonial",
+                        "compart",
+                        "cupo",
+                        "$",
+                        "clp",
+                        "dejo hecha",
+                        "confirmas",
+                    )
                 )
-                if looks_like_guest_data and already_quoted:
+                if (looks_like_guest_data or looks_like_confirm) and already_quoted:
                     message = (
-                        "Disculpa, el sistema de reservas falló al guardar. "
-                        "Ya tengo tus datos; dame un momento y reintento, "
-                        "o confirma si quieres que recepción la tome a mano."
+                        "Disculpa, falló el guardado de la reserva en el sistema. "
+                        "Ya tengo tus datos y la cotización; reintento ahora. "
+                        "Si no te confirmo en un minuto, recepción la toma a mano."
                     )
                 elif wants_booking:
                     message = (
