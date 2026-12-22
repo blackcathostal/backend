@@ -422,14 +422,13 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
                 )
                 if (looks_like_guest_data or looks_like_confirm) and already_quoted:
                     message = (
-                        "Disculpa, falló el guardado de la reserva en el sistema. "
-                        "Ya tengo tus datos y la cotización; reintento ahora. "
-                        "Si no te confirmo en un minuto, recepción la toma a mano."
+                        "En este momento no pude completar la gestión en el sistema de reservas. "
+                        "Te paso con una persona del equipo del hotel para que te atienda por aquí."
                     )
                 elif wants_booking:
                     message = (
-                        "Disculpa, tuve un problema técnico al procesar la reserva. "
-                        "¿Me confirmas fechas de entrada/salida y para cuántas personas?"
+                        "En este momento no pude consultar el sistema de reservas. "
+                        "Te paso con una persona del equipo del hotel para que te atienda por aquí."
                     )
                 else:
                     message = (

@@ -1770,6 +1770,7 @@ async def _run_reply_loop(
     route_reply: dict[str, Any] | None = None
     room_photo_urls: list[str] = []
     last_fns_availability: dict[str, Any] | None = None
+    fns_tool_failed = False
     availability_nudge_sent = False
     wa_booking_progress_sent = False
 
@@ -1834,11 +1835,23 @@ async def _run_reply_loop(
                             "error": (
                                 f"La tool {name} tardó demasiado "
                                 f"(>{int(tool_timeout)}s). "
-                                "Di al huésped que reintente en un momento; "
+                                "Di de forma profesional que no pudiste consultar el sistema "
+                                "y que pasarás la conversación a una persona del equipo del hotel. "
                                 "NO inventes cupo ni digas que no hay cupo."
                             ),
                             "timeout": True,
                         }
+                    if name in {
+                        "search_room_availability",
+                        "create_room_booking",
+                        "change_room_booking",
+                        "cancel_room_booking",
+                        "check_guest_bookings",
+                    } and isinstance(result, dict):
+                        if result.get("ok") is False or result.get("timeout"):
+                            fns_tool_failed = True
+                        else:
+                            fns_tool_failed = False
                     if (
                         name == "search_room_availability"
                         and isinstance(result, dict)
@@ -1886,6 +1899,33 @@ async def _run_reply_loop(
                 action = "escalate"
             reply_message = str(data.get("message") or "").strip()
             reason = str(data.get("reason") or "").strip()
+
+            if fns_tool_failed:
+                guest_lang = _route_language(messages)
+                if guest_lang == "en":
+                    handoff = (
+                        "I couldn't reach our booking system right now. "
+                        "I'm handing you over to a member of the hotel team so they can assist you here."
+                    )
+                elif guest_lang == "pt":
+                    handoff = (
+                        "Não consegui consultar nosso sistema de reservas no momento. "
+                        "Vou te transferir para uma pessoa da equipe do hotel para te atender por aqui."
+                    )
+                else:
+                    handoff = (
+                        "En este momento no pude consultar el sistema de reservas. "
+                        "Te paso con una persona del equipo del hotel para que te atienda por aquí."
+                    )
+                return {
+                    "action": "escalate",
+                    "message": handoff,
+                    "reason": "fns_error_human_handoff",
+                    "model": model,
+                    "map_image_url": "",
+                    "maps_url": "",
+                    "image_urls": [],
+                }
 
             # Hard stop: never invent FNS availability. Must call MCP
             # search_room_availability (FNS Motor) before yes/no cupo.
@@ -2323,11 +2363,10 @@ async def generate_instagram_reply(
         # WhatsApp: never raise on timeout — return a recoverable guest message.
         if str(channel or "").strip().lower() in {"whatsapp", "wa"}:
             return {
-                "action": "reply",
+                "action": "escalate",
                 "message": (
-                    "Disculpa, la reserva está tardando más de lo normal. "
-                    "Ya recibí tu mensaje; en un momento reintento guardar "
-                    "o te confirmo por aquí."
+                    "En este momento no pude consultar el sistema de reservas. "
+                    "Te paso con una persona del equipo del hotel para que te atienda por aquí."
                 ),
                 "reason": "reply_loop_timeout_whatsapp",
             }
