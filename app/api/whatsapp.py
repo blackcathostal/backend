@@ -18,6 +18,10 @@ class BookingEmailUpdate(BaseModel):
     email: str
 
 
+class WhatsappReplyPayload(BaseModel):
+    message: str
+
+
 @router.get("/booking-email")
 def get_booking_email(
     _: Users = Depends(get_current_user),
@@ -55,3 +59,34 @@ def resolve_whatsapp_handoff(
 ) -> dict[str, Any]:
     resolved = whatsapp_bot.resolve_handoff(handoff_id)
     return {"ok": True, "resolved": resolved}
+
+
+@router.get("/threads")
+def list_whatsapp_threads(
+    _: Users = Depends(get_current_user),
+) -> dict[str, Any]:
+    items = whatsapp_bot.list_threads()
+    return {"items": items, "count": len(items)}
+
+
+@router.post("/threads/{phone}/reply")
+async def reply_whatsapp_thread(
+    phone: str,
+    payload: WhatsappReplyPayload,
+    _: Users = Depends(get_current_user),
+) -> dict[str, Any]:
+    try:
+        return await whatsapp_bot.send_manual_reply(phone, payload.message)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.delete("/threads/{phone}")
+def delete_whatsapp_thread(
+    phone: str,
+    _: Users = Depends(get_current_user),
+) -> dict[str, Any]:
+    deleted = whatsapp_bot.delete_thread(phone)
+    return {"ok": True, "deleted": deleted}

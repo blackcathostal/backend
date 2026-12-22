@@ -202,6 +202,66 @@ def resolve_handoff(identifier: str) -> bool:
     return True
 
 
+def list_threads() -> list[dict[str, Any]]:
+    """Return all WhatsApp conversation threads sorted by most recent update."""
+    threads = _load_threads()
+    items: list[dict[str, Any]] = []
+    for phone, entry in threads.items():
+        if not isinstance(entry, dict):
+            continue
+        turns = [
+            {
+                "role": str(t.get("role") or ""),
+                "content": str(t.get("content") or ""),
+            }
+            for t in (entry.get("turns") or [])
+            if isinstance(t, dict) and str(t.get("content") or "").strip()
+        ]
+        last_message = turns[-1]["content"] if turns else ""
+        items.append(
+            {
+                "phone": str(phone),
+                "turns": turns,
+                "turn_count": len(turns),
+                "last_message": last_message,
+                "updated_at": str(entry.get("updated_at") or ""),
+            }
+        )
+    items.sort(key=lambda row: row.get("updated_at") or "", reverse=True)
+    return items
+
+
+def delete_thread(phone: str) -> bool:
+    key = normalize_wa_phone(phone) or str(phone or "").strip()
+    if not key:
+        return False
+    threads = _load_threads()
+    if key not in threads:
+        return False
+    del threads[key]
+    _save_threads(threads)
+    return True
+
+
+async def send_manual_reply(phone: str, message: str) -> dict[str, Any]:
+    key = normalize_wa_phone(phone)
+    body = str(message or "").strip()
+    if not key:
+        raise ValueError("Número de WhatsApp inválido.")
+    if not body:
+        raise ValueError("Escribe un mensaje para enviar.")
+    result = await send_whatsapp_text(to_phone=key, body=body)
+    if not result.get("ok"):
+        raise RuntimeError(str(result.get("error") or "No se pudo enviar por WhatsApp"))
+    _append_turn(key, "assistant", body)
+    return {
+        "ok": True,
+        "phone": key,
+        "message": body,
+        "turns": _get_turns(key),
+    }
+
+
 def _mark_seen(message_id: str) -> None:
     mid = str(message_id or "").strip()
     if not mid:
