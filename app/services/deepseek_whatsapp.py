@@ -274,7 +274,7 @@ Datos (OBLIGATORIO):
 - Tiempo/distancia → get_directions_from_hostel eta_only=true: solo minutos en auto, sin mapa.
 - Cómo llegar → eta_only=false. “Te lo indico en el siguiente mapa.” Sin URLs.
 - Si el huésped se despide, despídete corto. Si no, no te despidas.
-- Reserva → pide fechas de entrada/salida y cantidad de personas aquí mismo. Nunca inventes estado de reserva.
+- Reserva → SIEMPRE exige TODOS los datos antes de reservar: fechas (entrada y salida), tipo de habitación, cantidad de personas, nombre, apellido, RUT o pasaporte, correo electrónico y teléfono de contacto. Nunca inventes ni omitas datos. Nunca inventes estado de reserva.
 - Comentario o mención pública: NUNCA publiques un link de WhatsApp ni precios.
   Si piden el teléfono, responde SOLO el número con +56, sin URL.
   Si piden otros datos o reserva, di que escriban por privado.

@@ -1121,6 +1121,24 @@ async def create_room_booking_tool(
     )
     if identity_err:
         return identity_err
+    missing_contact: list[str] = []
+    email_clean = str(guest_email or "").strip()
+    phone_digits = "".join(ch for ch in str(guest_phone or "") if ch.isdigit())
+    if not email_clean or "@" not in email_clean or "." not in email_clean.split("@")[-1]:
+        missing_contact.append("correo electrónico")
+    if len(phone_digits) < 8:
+        missing_contact.append("teléfono de contacto")
+    if missing_contact:
+        return {
+            "ok": False,
+            "error": "missing_guest_contact_details",
+            "missing_fields": missing_contact,
+            "message": (
+                f"Faltan datos obligatorios para completar la reserva: {', '.join(missing_contact)}. "
+                "Pide al huésped TODOS los datos completos antes de reservar: "
+                "nombre, apellido, RUT o pasaporte, correo electrónico y teléfono de contacto."
+            ),
+        }
     dorm_err = _shared_dorm_preference_gate(
         room_type_code=room_type_code,
         shared_dorm_preference=shared_dorm_preference,
@@ -1310,6 +1328,24 @@ async def change_room_booking_tool(
     )
     if identity_err:
         return identity_err
+    missing_contact: list[str] = []
+    email_clean = str(guest_email or "").strip()
+    phone_digits = "".join(ch for ch in str(guest_phone or "") if ch.isdigit())
+    if not email_clean or "@" not in email_clean or "." not in email_clean.split("@")[-1]:
+        missing_contact.append("correo electrónico")
+    if len(phone_digits) < 8:
+        missing_contact.append("teléfono de contacto")
+    if missing_contact:
+        return {
+            "ok": False,
+            "error": "missing_guest_contact_details",
+            "missing_fields": missing_contact,
+            "message": (
+                f"Faltan datos obligatorios para completar la reserva: {', '.join(missing_contact)}. "
+                "Pide al huésped TODOS los datos completos antes de reservar: "
+                "nombre, apellido, RUT o pasaporte, correo electrónico y teléfono de contacto."
+            ),
+        }
     dorm_err = _shared_dorm_preference_gate(
         room_type_code=room_type_code,
         shared_dorm_preference=shared_dorm_preference,
