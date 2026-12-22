@@ -135,30 +135,69 @@ def send_booking_request_email(
     def esc(val: Any) -> str:
         return html.escape(str(val or "-"))
 
+    wa_digits = re.sub(r"\D", "", phone_clean)
+    wa_button = (
+        f'<a href="https://wa.me/{wa_digits}" '
+        'style="display:inline-block;padding:12px 22px;background:#16a34a;color:#ffffff;'
+        'text-decoration:none;border-radius:8px;font-weight:700;font-size:14px;">'
+        "Responder al huésped por WhatsApp</a>"
+        if wa_digits
+        else ""
+    )
+
     subject = f"Nueva solicitud de reserva [{booking_id}] - {full_name} ({start} al {end})"
     html_body = f"""
-    <div style="font-family: Arial, sans-serif; color: #1f2937; max-width: 640px;">
-      <h2 style="color: #111827; margin-bottom: 4px;">Nueva solicitud de reserva ({esc(src_channel.upper())})</h2>
-      <p style="color: #6b7280; margin-top: 0;">Código de referencia: <strong>{esc(booking_id)}</strong></p>
+    <div style="margin:0;padding:24px 12px;background:#f3f4f6;font-family:Arial,Helvetica,sans-serif;color:#1f2937;">
+      <div style="max-width:640px;margin:0 auto;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e5e7eb;box-shadow:0 8px 24px rgba(17,24,39,0.08);">
+        <div style="background:#141414;padding:26px 28px;text-align:center;border-bottom:3px solid #c8a26a;">
+          <img src="https://blackcathostal.com/cappa/img/logo.png" alt="Black Cat Hostal Boutique" style="max-height:54px;margin-bottom:10px;" />
+          <div style="color:#c8a26a;font-size:12px;letter-spacing:2px;text-transform:uppercase;font-weight:700;">
+            Nueva Solicitud de Reserva · {esc(src_channel.upper())}
+          </div>
+          <div style="color:#ffffff;font-size:20px;font-weight:700;margin-top:6px;">
+            Ref. {esc(booking_id)}
+          </div>
+        </div>
 
-      <h3 style="margin-top: 20px; border-bottom: 1px solid #e5e7eb; padding-bottom: 4px;">Detalle de la estadía</h3>
-      <table style="width: 100%; border-collapse: collapse;">
-        <tr><td style="padding: 6px 0; color: #4b5563;"><strong>Check-in:</strong></td><td style="padding: 6px 0;">{esc(start)}</td></tr>
-        <tr><td style="padding: 6px 0; color: #4b5563;"><strong>Check-out:</strong></td><td style="padding: 6px 0;">{esc(end)} ({nights} noches)</td></tr>
-        <tr><td style="padding: 6px 0; color: #4b5563;"><strong>Tipo habitación (código):</strong></td><td style="padding: 6px 0;">{esc(room_code)}</td></tr>
-        <tr><td style="padding: 6px 0; color: #4b5563;"><strong>Unidades:</strong></td><td style="padding: 6px 0;">{esc(units)}</td></tr>
-        <tr><td style="padding: 6px 0; color: #4b5563;"><strong>Huéspedes:</strong></td><td style="padding: 6px 0;">{esc(adults)} adultos / {esc(children)} niños</td></tr>
-        <tr><td style="padding: 6px 0; color: #4b5563;"><strong>Total estimado:</strong></td><td style="padding: 6px 0;"><strong>{esc(cur)} {esc(total)}</strong></td></tr>
-      </table>
+        <div style="padding:24px 28px;">
+          <div style="background:#faf7f2;border:1px solid #eadcc6;border-radius:10px;padding:16px 18px;margin-bottom:22px;">
+            <div style="font-size:12px;color:#8a6b3e;text-transform:uppercase;letter-spacing:1px;font-weight:700;">
+              Total estimado ({nights} {"noche" if nights == 1 else "noches"})
+            </div>
+            <div style="font-size:24px;font-weight:800;color:#141414;margin-top:4px;">
+              {esc(cur)} {esc(total)}
+            </div>
+          </div>
 
-      <h3 style="margin-top: 20px; border-bottom: 1px solid #e5e7eb; padding-bottom: 4px;">Datos del huésped</h3>
-      <table style="width: 100%; border-collapse: collapse;">
-        <tr><td style="padding: 6px 0; color: #4b5563;"><strong>Nombre:</strong></td><td style="padding: 6px 0;">{esc(full_name)}</td></tr>
-        <tr><td style="padding: 6px 0; color: #4b5563;"><strong>Documento:</strong></td><td style="padding: 6px 0;">{esc(doc_type)} {esc(doc)}</td></tr>
-        <tr><td style="padding: 6px 0; color: #4b5563;"><strong>Correo:</strong></td><td style="padding: 6px 0;">{esc(email_clean)}</td></tr>
-        <tr><td style="padding: 6px 0; color: #4b5563;"><strong>Teléfono:</strong></td><td style="padding: 6px 0;">{esc(phone_clean)}</td></tr>
-        <tr><td style="padding: 6px 0; color: #4b5563;"><strong>Observaciones:</strong></td><td style="padding: 6px 0;">{esc(notes)}</td></tr>
-      </table>
+          <h3 style="margin:0 0 10px;font-size:15px;color:#141414;border-bottom:1px solid #e5e7eb;padding-bottom:6px;">
+            Detalle de la estadía
+          </h3>
+          <table style="width:100%;border-collapse:collapse;margin-bottom:22px;font-size:14px;">
+            <tr><td style="padding:7px 0;color:#6b7280;width:42%;">Check-in</td><td style="padding:7px 0;font-weight:600;color:#111827;">{esc(start)}</td></tr>
+            <tr><td style="padding:7px 0;color:#6b7280;">Check-out</td><td style="padding:7px 0;font-weight:600;color:#111827;">{esc(end)} ({nights} {"noche" if nights == 1 else "noches"})</td></tr>
+            <tr><td style="padding:7px 0;color:#6b7280;">Habitación (código)</td><td style="padding:7px 0;font-weight:600;color:#111827;">{esc(room_code)}</td></tr>
+            <tr><td style="padding:7px 0;color:#6b7280;">Unidades</td><td style="padding:7px 0;color:#111827;">{esc(units)}</td></tr>
+            <tr><td style="padding:7px 0;color:#6b7280;">Huéspedes</td><td style="padding:7px 0;color:#111827;">{esc(adults)} adultos / {esc(children)} niños</td></tr>
+          </table>
+
+          <h3 style="margin:0 0 10px;font-size:15px;color:#141414;border-bottom:1px solid #e5e7eb;padding-bottom:6px;">
+            Datos del huésped
+          </h3>
+          <table style="width:100%;border-collapse:collapse;margin-bottom:22px;font-size:14px;">
+            <tr><td style="padding:7px 0;color:#6b7280;width:42%;">Nombre completo</td><td style="padding:7px 0;font-weight:600;color:#111827;">{esc(full_name)}</td></tr>
+            <tr><td style="padding:7px 0;color:#6b7280;">Documento</td><td style="padding:7px 0;color:#111827;">{esc(doc_type)} {esc(doc)}</td></tr>
+            <tr><td style="padding:7px 0;color:#6b7280;">Correo electrónico</td><td style="padding:7px 0;color:#111827;">{esc(email_clean)}</td></tr>
+            <tr><td style="padding:7px 0;color:#6b7280;">Teléfono</td><td style="padding:7px 0;color:#111827;">{esc(phone_clean)}</td></tr>
+            <tr><td style="padding:7px 0;color:#6b7280;">Observaciones</td><td style="padding:7px 0;color:#111827;">{esc(notes)}</td></tr>
+          </table>
+
+          {f'<div style="text-align:center;margin:24px 0 8px;">{wa_button}</div>' if wa_button else ''}
+        </div>
+
+        <div style="background:#f9fafb;padding:14px 24px;text-align:center;font-size:12px;color:#6b7280;border-top:1px solid #e5e7eb;">
+          Black Cat Hostal Boutique · Compañía de Jesús 1921, Barrio Brasil, Santiago
+        </div>
+      </div>
     </div>
     """
 

@@ -493,7 +493,7 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
                         "Disculpa, tuve un problema técnico. ¿Me repites tu consulta?"
                     )
                 decision = {
-                    "action": "reply",
+                    "action": "escalate",
                     "message": message,
                     "reason": "deepseek_exception_fallback",
                 }
