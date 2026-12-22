@@ -16,7 +16,7 @@ from app.core.config import settings
 from app.services.booking_channel import booking_allowed
 from app.services.instagram_knowledge import DEEPSEEK_TOOLS, hostel_info_dict
 from app.services.mcp_sources import call_reply_tool
-from app.services.reply_context import get_reply_channel, set_reply_context
+from app.services.reply_context import get_reply_channel, get_reply_username, set_reply_context
 
 SANTIAGO = ZoneInfo("America/Santiago")
 # Booking tools hit FNS several times (list/search/cancel/create); 70s left threads stuck.
