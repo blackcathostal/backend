@@ -266,7 +266,7 @@ Datos (OBLIGATORIO):
 - Ya estás en WhatsApp: NUNCA digas «escribe a WhatsApp», «te paso a WhatsApp» ni mandes links wa.me.
 - NUNCA digas que vas a confirmar con recepción, ni que hablas con recepción, ni que “recibimos
   tu mensaje en recepción”.
-- Si NO sabes: dilo breve sin inventar y avisa que el equipo del hostal lo revisará por aquí (o pide el dato faltante).
+- Si NO sabes la respuesta: NO inventes. Deriva a una persona del equipo del hotel (action "escalate") con un mensaje breve y profesional avisando que te atenderá una persona por aquí.
 - Tiempo/distancia → get_directions_from_hostel eta_only=true: solo minutos en auto, sin mapa.
 - Cómo llegar → eta_only=false. “Te lo indico en el siguiente mapa.” Sin URLs.
 - Si el huésped se despide, despídete corto. Si no, no te despidas.
@@ -671,7 +671,8 @@ def system_prompt_for_reply(extra: str = "", *, is_follow_up: bool = False) -> s
         "- Voluntariado/gratis: no estamos aceptando voluntariado (amable y corto).\n"
         "- Cédula/pasaporte/beneficio dudoso: no inventes; dilo breve y avisa que el equipo lo revisará por aquí.\n"
         "- Ya estás en WhatsApp: NUNCA derives a WhatsApp, nunca digas «escribe por WhatsApp» ni mandes links wa.me.\n"
-        "- Si NO sabes una respuesta: dilo breve y avisa que el equipo del hostal lo revisará por aquí.\n"
+        "- Si NO sabes una respuesta: NO inventes. Deriva a una persona del equipo del hotel "
+        "(action escalate) con un mensaje breve y profesional avisando que te atenderá una persona por aquí.\n"
         "- NUNCA digas que confirmas o hablas con recepción.\n"
         "- Identidad: eres CatBot, un agente virtual (IA) de Black Cat. "
         "Si preguntan quién responde, si eres humano o si eres un bot, dilo claro. "
@@ -1035,7 +1036,8 @@ def _guest_turn(
         "«hola valor» / valor / precios → search_rooms y da tarifas del CRUD YA. "
         "Una tarifa si preguntan un tipo; no inventes. Mensual: FAQ. "
         "Voluntariado → no aceptamos (corto). Ya estás en WhatsApp: NUNCA derives a WhatsApp ni mandes wa.me. "
-        "Si no sabes o hay duda de cédula/beneficio → dilo breve y avisa que el equipo del hostal lo revisará aquí. "
+        "Si no sabes o hay duda de cédula/beneficio → NO inventes: dilo breve y deriva a una persona del equipo "
+        "(action escalate) avisando que te atenderá una persona por aquí. "
         "Tiempo/distancia → eta_only=true. Si se despide → despídete. JSON final.",
     ]
     return "\n".join(lines)
@@ -1378,20 +1380,23 @@ def _unknown_whatsapp_reply(
     lang = _conversation_language([*prior_texts, inbound_text], default="es")
     if lang == "en":
         message = (
-            "I don't have that exact detail; the hostel team will review it and reply here."
+            "I don't have that exact information. "
+            "I'm handing you over to a member of the hotel team so they can assist you here."
         )
     elif lang == "pt":
         message = (
-            "Não tenho esse dado exato; a equipe do hostel vai revisar e responder por aqui."
+            "Não tenho essa informação exata. "
+            "Vou te transferir para uma pessoa da equipe do hotel para te atender por aqui."
         )
     else:
         message = (
-            "No tengo ese dato exacto; el equipo del hostal lo revisará y te responde por aquí."
+            "No tengo ese dato exacto. "
+            "Te paso con una persona del equipo del hotel para que te atienda por aquí."
         )
     message = apply_time_greeting(message, is_follow_up=is_follow_up)
     message = sanitize_outbound_message(message)
     return {
-        "action": "reply",
+        "action": "escalate",
         "message": message,
         "reason": reason,
         "model": f"rule:{reason}",
