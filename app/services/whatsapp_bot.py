@@ -261,12 +261,12 @@ async def send_manual_reply(phone: str, message: str) -> dict[str, Any]:
     result = await send_whatsapp_text(to_phone=key, body=body)
     if not result.get("ok"):
         raise RuntimeError(str(result.get("error") or "No se pudo enviar por WhatsApp"))
-    _append_turn(key, "assistant", body)
+    turns = append_thread_turn(key, "assistant", body)
     return {
         "ok": True,
         "phone": key,
         "message": body,
-        "turns": _get_turns(key),
+        "turns": turns,
     }
 
 
@@ -415,7 +415,23 @@ def _extract_inbound_text(message: dict[str, Any]) -> str:
             title = str(reply.get("title") or reply.get("id") or "").strip()
             if title:
                 return title
-    # Ignore media/status-only for now
+    if msg_type == "image":
+        caption = str((message.get("image") or {}).get("caption") or "").strip()
+        return caption or "[Imagen]"
+    if msg_type == "video":
+        caption = str((message.get("video") or {}).get("caption") or "").strip()
+        return caption or "[Video]"
+    if msg_type == "document":
+        return "[Documento]"
+    if msg_type == "audio":
+        return "[Audio]"
+    if msg_type == "sticker":
+        return "[Sticker]"
+    if msg_type == "location":
+        return "[Ubicación]"
+    if msg_type == "reaction":
+        emoji = str((message.get("reaction") or {}).get("emoji") or "").strip()
+        return f"Reacción: {emoji}" if emoji else "[Reacción]"
     return ""
 
 
@@ -447,19 +463,32 @@ def _iter_inbound_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
                 text = _extract_inbound_text(message)
                 mid = str(message.get("id") or "").strip()
                 if phone and text and mid:
-                    rows.append({"phone": phone, "text": text, "message_id": mid})
+                    rows.append(
+                        {
+                            "phone": phone,
+                            "text": text,
+                            "message_id": mid,
+                            "media_only": text.startswith("["),
+                        }
+                    )
     return rows
 
 
 async def process_whatsapp_webhook(payload: dict[str, Any]) -> list[dict[str, Any]]:
-    """Handle WhatsApp Cloud webhook; auto-reply only for allowlisted phones."""
+    """Save every inbound WhatsApp message to history; auto-reply only for allowlisted phones.
+
+    History is recorded even when CatBot does not talk to the guest (phone not
+    allowlisted, auto-reply off, or bot not ready), so the admin panel can
+    show the last 10 days of chats and staff can reply manually.
+    """
     results: list[dict[str, Any]] = []
+    bot_skip = ""
     if not auto_reply_enabled():
-        return [{"skipped": "auto_reply_disabled"}]
-    if not whatsapp_cloud_ready()[0]:
-        return [{"skipped": "whatsapp_not_configured"}]
-    if not deepseek_configured():
-        return [{"skipped": "deepseek_not_configured"}]
+        bot_skip = "auto_reply_disabled"
+    elif not whatsapp_cloud_ready()[0]:
+        bot_skip = "whatsapp_not_configured"
+    elif not deepseek_configured():
+        bot_skip = "deepseek_not_configured"
 
     for row in _iter_inbound_messages(payload):
         phone = row["phone"]
@@ -468,11 +497,17 @@ async def process_whatsapp_webhook(payload: dict[str, Any]) -> list[dict[str, An
             results.append({"phone": phone, "skipped": "duplicate", "message_id": mid})
             continue
         _mark_seen(mid)
-        if not phone_allowed(phone):
-            logger.info("WhatsApp bot skip non-allowlisted phone=%s", phone)
-            results.append({"phone": phone, "skipped": "not_allowlisted", "message_id": mid})
-            continue
         append_thread_turn(phone, "user", row["text"])
+        if row.get("media_only"):
+            results.append({"phone": phone, "saved": True, "skipped": "media_only", "message_id": mid})
+            continue
+        if bot_skip:
+            results.append({"phone": phone, "saved": True, "skipped": bot_skip, "message_id": mid})
+            continue
+        if not phone_allowed(phone):
+            logger.info("WhatsApp bot skip non-allowlisted phone=%s (saved to history)", phone)
+            results.append({"phone": phone, "saved": True, "skipped": "not_allowlisted", "message_id": mid})
+            continue
         await schedule_auto_reply(phone)
         results.append({"phone": phone, "queued": True, "message_id": mid})
     return results
