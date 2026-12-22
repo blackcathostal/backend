@@ -1850,7 +1850,7 @@ async def _run_reply_loop(
     wa_booking_progress_sent = False
 
     async with httpx.AsyncClient(timeout=45.0) as client:
-        for _ in range(4):
+        for _ in range(7):
             response = await client.post(
                 f"{base}/chat/completions",
                 headers=headers,

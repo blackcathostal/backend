@@ -121,7 +121,7 @@ def record_handoff(
         "phone": key,
         "guest_message": str(guest_message or "").strip()[:500],
         "bot_message": str(bot_message or "").strip()[:500],
-        "reason": str(reason or "human_handoff").strip()[:120],
+        "reason": str(reason or "human_handoff").strip()[:400],
         "created_at": _now_iso(),
         "status": "pending",
     }
@@ -434,8 +434,9 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
                     thread_history=history[:-1] if history else [],
                     channel="whatsapp",
                 )
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
                 logger.exception("DeepSeek WhatsApp reply crashed phone=%s", key)
+                crash_detail = f"{type(exc).__name__}: {exc}"
                 lowered = inbound.lower()
                 looks_like_guest_data = bool(
                     re.search(
@@ -495,7 +496,7 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
                 decision = {
                     "action": "escalate",
                     "message": message,
-                    "reason": "deepseek_exception_fallback",
+                    "reason": f"deepseek_exception_fallback | {crash_detail}",
                 }
         finally:
             db.close()
