@@ -258,6 +258,10 @@ def list_threads(days: int = 10) -> list[dict[str, Any]]:
             {
                 "role": str(t.get("role") or ""),
                 "content": str(t.get("content") or ""),
+                "sender": str(
+                    t.get("sender")
+                    or ("guest" if str(t.get("role") or "") == "user" else "bot")
+                ),
             }
             for t in (entry.get("turns") or [])
             if isinstance(t, dict) and str(t.get("content") or "").strip()
@@ -298,7 +302,7 @@ async def send_manual_reply(phone: str, message: str) -> dict[str, Any]:
     result = await send_whatsapp_text(to_phone=key, body=body)
     if not result.get("ok"):
         raise RuntimeError(str(result.get("error") or "No se pudo enviar por WhatsApp"))
-    turns = append_thread_turn(key, "assistant", body)
+    turns = append_thread_turn(key, "assistant", body, sender="human")
     return {
         "ok": True,
         "phone": key,
@@ -327,15 +331,23 @@ def _already_seen(message_id: str) -> bool:
     return bool(mid) and mid in _load_seen()
 
 
-def append_thread_turn(phone: str, role: str, content: str) -> list[dict[str, str]]:
+def append_thread_turn(
+    phone: str,
+    role: str,
+    content: str,
+    sender: str = "",
+) -> list[dict[str, str]]:
     key = normalize_wa_phone(phone)
     text = str(content or "").strip()
     if not key or not text or role not in {"user", "assistant"}:
         return []
+    resolved_sender = sender if sender in {"guest", "bot", "human"} else (
+        "guest" if role == "user" else "bot"
+    )
     store = _load_threads()
     row = store.get(key) if isinstance(store.get(key), dict) else {}
     turns = list(row.get("turns") or [])
-    turns.append({"role": role, "content": text[:2000]})
+    turns.append({"role": role, "content": text[:2000], "sender": resolved_sender})
     turns = turns[-MAX_THREAD_TURNS:]
     store[key] = {"turns": turns, "updated_at": _now_iso()}
     _save_threads(store)
@@ -753,7 +765,7 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
                 }
 
         send_result = await send_whatsapp_text(to_phone=key, body=message)
-        append_thread_turn(key, "assistant", message)
+        append_thread_turn(key, "assistant", message, sender="bot")
         if action == "escalate":
             record_handoff(
                 phone=key,
