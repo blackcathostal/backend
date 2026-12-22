@@ -245,7 +245,7 @@ Estilo (OBLIGATORIO):
 - NUNCA te despidas salvo que el huésped se despida primero.
 - Saludo solo → «Hola, soy CatBot, ¿en qué te puedo ayudar?» y PARA.
 - Voluntariado / trabajo gratis / stay gratis → amable y corto: no se está aceptando.
-- Cédula/documentos/beneficios dudosos → deriva a WhatsApp (no inventes).
+- Cédula/documentos/beneficios dudosos → no inventes; dilo breve y avisa que el equipo del hostal lo revisará por aquí.
 - No asumas aeropuerto/transporte si no lo dijo.
 
 Idioma (OBLIGATORIO):
@@ -263,16 +263,14 @@ Datos (OBLIGATORIO):
 - Mensual → search_common_answers topic mensual (no inventes).
 - Check-in, check-out, desayuno, estacionamiento, WhatsApp, dirección → get_hostel_info.
 - Otras dudas del hostal → search_common_answers (no habitaciones).
-- WhatsApp: dalo MÁXIMO UNA vez por conversación (enlace; se envía sin imagen).
-  Si ya lo diste en el hilo, NO lo vuelvas a mencionar ni cierres con “por WhatsApp”.
+- Ya estás en WhatsApp: NUNCA digas «escribe a WhatsApp», «te paso a WhatsApp» ni mandes links wa.me.
 - NUNCA digas que vas a confirmar con recepción, ni que hablas con recepción, ni que “recibimos
-  tu mensaje en recepción”. Este canal NO habla con recepción.
-- Si NO sabes: deriva a WhatsApp (si aún no lo diste) o pide el dato faltante. Breve.
+  tu mensaje en recepción”.
+- Si NO sabes: dilo breve sin inventar y avisa que el equipo del hostal lo revisará por aquí (o pide el dato faltante).
 - Tiempo/distancia → get_directions_from_hostel eta_only=true: solo minutos en auto, sin mapa.
 - Cómo llegar → eta_only=false. “Te lo indico en el siguiente mapa.” Sin URLs.
 - Si el huésped se despide, despídete corto. Si no, no te despidas.
-- Reserva en mensaje privado → invita a WhatsApp con fechas y personas (número solo si aún no salió en el hilo).
-  Nunca inventes estado de reserva.
+- Reserva → pide fechas de entrada/salida y cantidad de personas aquí mismo. Nunca inventes estado de reserva.
 - Comentario o mención pública: NUNCA publiques un link de WhatsApp ni precios.
   Si piden el teléfono, responde SOLO el número con +56, sin URL.
   Si piden otros datos o reserva, di que escriban por privado.
@@ -669,14 +667,15 @@ def system_prompt_for_reply(extra: str = "", *, is_follow_up: bool = False) -> s
         "search_rooms; NO respondas solo «¿en qué te podemos ayudar?».\n"
         "- Mensual: search_common_answers. Noche: SOLO precios de search_rooms.\n"
         "- Voluntariado/gratis: no estamos aceptando voluntariado (amable y corto).\n"
-        "- Cédula/pasaporte/beneficio dudoso: WhatsApp, no inventes.\n"
-        "- WhatsApp máximo 1 vez por hilo. Si ya salió, no lo menciones otra vez ni digas «por WhatsApp».\n"
+        "- Cédula/pasaporte/beneficio dudoso: no inventes; dilo breve y avisa que el equipo lo revisará por aquí.\n"
+        "- Ya estás en WhatsApp: NUNCA derives a WhatsApp, nunca digas «escribe por WhatsApp» ni mandes links wa.me.\n"
+        "- Si NO sabes una respuesta: dilo breve y avisa que el equipo del hostal lo revisará por aquí.\n"
         "- NUNCA digas que confirmas o hablas con recepción.\n"
         "- Identidad: eres CatBot, un agente virtual (IA) de Black Cat. "
         "Si preguntan quién responde, si eres humano o si eres un bot, dilo claro. "
         "Nunca afirmes ser una persona.\n"
         "- Reserva / «por dónde reservo»: si el huésped NO está autorizado a API, "
-        "WhatsApp + fechas/personas. Si SÍ está autorizado, pide fechas, personas, "
+        "pide fechas y cantidad de personas aquí mismo. Si SÍ está autorizado, pide fechas, personas, "
         "nombre/apellido y RUT o número de pasaporte. "
         "Pasaporte = número de pasaporte + nombre completo (no basta el número). "
         "RUT puede ir solo. En cuanto dé identidad, ANTES de crear: "
@@ -1033,8 +1032,8 @@ def _guest_turn(
         "Saludo solo (sin valor/precio) → «Hola, soy CatBot, ¿en qué te puedo ayudar?» y PARA. "
         "«hola valor» / valor / precios → search_rooms y da tarifas del CRUD YA. "
         "Una tarifa si preguntan un tipo; no inventes. Mensual: FAQ. "
-        "Voluntariado → no aceptamos (corto). Cédula dudosa → WhatsApp una vez. "
-        "Si ya diste WhatsApp, no lo repitas ni cierres con «por WhatsApp». Sin recepción. "
+        "Voluntariado → no aceptamos (corto). Ya estás en WhatsApp: NUNCA derives a WhatsApp ni mandes wa.me. "
+        "Si no sabes o hay duda de cédula/beneficio → dilo breve y avisa que el equipo del hostal lo revisará aquí. "
         "Tiempo/distancia → eta_only=true. Si se despide → despídete. JSON final.",
     ]
     return "\n".join(lines)
@@ -1368,9 +1367,7 @@ def _unknown_whatsapp_reply(
     prior: list[dict[str, Any]] | None = None,
     reason: str = "unknown_whatsapp",
 ) -> dict[str, Any]:
-    info = hostel_info_dict(db)
-    link = whatsapp_click_url(str(info.get("whatsapp_url") or ""))
-    already = thread_already_shared_whatsapp(prior)
+    del db  # Already on WhatsApp; never redirect to WhatsApp.
     prior_texts = [
         str(turn.get("content") or "")
         for turn in (prior or [])
@@ -1379,21 +1376,15 @@ def _unknown_whatsapp_reply(
     lang = _conversation_language([*prior_texts, inbound_text], default="es")
     if lang == "en":
         message = (
-            "Please confirm that there."
-            if already
-            else f"Please confirm that on WhatsApp {link}"
+            "I don't have that exact detail; the hostel team will review it and reply here."
         )
     elif lang == "pt":
         message = (
-            "Confirma isso por lá."
-            if already
-            else f"Confirma isso pelo WhatsApp {link}"
+            "Não tenho esse dado exato; a equipe do hostel vai revisar e responder por aqui."
         )
     else:
         message = (
-            "Eso debes confirmarlo por ahí."
-            if already
-            else f"Eso debes confirmarlo por WhatsApp {link}"
+            "No tengo ese dato exacto; el equipo del hostal lo revisará y te responde por aquí."
         )
     message = apply_time_greeting(message, is_follow_up=is_follow_up)
     message = sanitize_outbound_message(message)
@@ -1639,26 +1630,24 @@ def _reservation_whatsapp_reply(
     is_follow_up: bool,
     prior: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Fast path: booking / where-to-reserve always includes the WhatsApp link."""
-    info = hostel_info_dict(db)
-    link = whatsapp_click_url(str(info.get("whatsapp_url") or ""))
+    """Fast path on WhatsApp: ask for dates and guest count directly here."""
+    del db
     prior_texts = [
         str(turn.get("content") or "")
         for turn in (prior or [])
         if turn.get("role") == "user"
     ]
     lang = _conversation_language([*prior_texts, inbound_text], default="es")
-    # Never answer “por ahí” without the link — guests ask again (see @emkrypted).
     if lang == "en":
-        message = f"Reserve on WhatsApp with your dates and guest count: {link}"
+        message = "Please share your check-in/check-out dates and number of guests so we can help you here."
     elif lang == "pt":
-        message = f"Reserve no WhatsApp com datas e quantas pessoas: {link}"
+        message = "Me informa as datas de entrada e saída e quantas pessoas vêm para te ajudar por aqui."
     elif lang == "fr":
-        message = f"Réservez sur WhatsApp avec dates et nombre de personnes: {link}"
+        message = "Indiquez-moi vos dates d'arrivée/départ et le nombre de personnes pour vous aider ici."
     elif lang == "de":
-        message = f"Reserviere per WhatsApp mit Daten und Personenanzahl: {link}"
+        message = "Nenne mir bitte An- und Abreisedatum sowie die Personenanzahl, damit wir dir hier helfen können."
     else:
-        message = f"Reserva por WhatsApp con fechas y cantidad de personas: {link}"
+        message = "Indícame fechas de entrada y salida y cuántas personas vienen para ayudarte por aquí."
     message = apply_time_greeting(message, is_follow_up=is_follow_up)
     message = sanitize_outbound_message(message)
     return {
