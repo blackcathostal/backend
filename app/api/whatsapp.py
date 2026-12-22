@@ -40,6 +40,13 @@ def update_booking_email(
     return {"ok": True, "email": saved}
 
 
+@router.post("/history/clear")
+def clear_whatsapp_history_endpoint(
+    _: Users = Depends(get_current_user),
+) -> dict[str, Any]:
+    return whatsapp_bot.clear_whatsapp_history()
+
+
 @router.get("/handoffs")
 def list_whatsapp_handoffs(
     _: Users = Depends(get_current_user),
