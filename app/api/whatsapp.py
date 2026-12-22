@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends
 
-from app.core.deps import get_current_user
+from app.core.security import get_current_user
 from app.models.users import Users
 from app.services import whatsapp_bot
 
