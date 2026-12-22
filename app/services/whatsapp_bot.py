@@ -8,6 +8,7 @@ import logging
 import re
 import time
 import traceback
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -144,7 +145,9 @@ def record_handoff(
     if not key:
         return {}
     alerts = _load_handoffs()
+    alert_id = uuid.uuid4().hex
     entry = {
+        "id": alert_id,
         "phone": key,
         "guest_message": str(guest_message or "").strip()[:500],
         "bot_message": str(bot_message or "").strip()[:500],
@@ -152,31 +155,49 @@ def record_handoff(
         "created_at": _now_iso(),
         "status": "pending",
     }
-    alerts[key] = entry
+    # Key by unique alert id (not phone) so several errors from the same
+    # guest each stay visible instead of overwriting one another.
+    alerts[alert_id] = entry
     _save_handoffs(alerts)
     return entry
 
 
 def list_pending_handoffs() -> list[dict[str, Any]]:
     alerts = _load_handoffs()
-    pending = [
-        row
-        for row in alerts.values()
-        if isinstance(row, dict) and row.get("status") == "pending"
-    ]
+    pending: list[dict[str, Any]] = []
+    for alert_key, row in alerts.items():
+        if not isinstance(row, dict) or row.get("status") != "pending":
+            continue
+        item = dict(row)
+        # Legacy alerts were keyed by phone and have no id yet.
+        item.setdefault("id", str(alert_key))
+        pending.append(item)
     pending.sort(key=lambda row: str(row.get("created_at") or ""), reverse=True)
     return pending
 
 
-def resolve_handoff(phone: str) -> bool:
-    key = normalize_wa_phone(phone)
-    if not key:
+def resolve_handoff(identifier: str) -> bool:
+    """Resolve one alert by its id, or legacy alerts by guest phone."""
+    raw = str(identifier or "").strip()
+    if not raw:
         return False
     alerts = _load_handoffs()
-    if key not in alerts:
+    target_keys: list[str] = []
+    if raw in alerts:
+        target_keys = [raw]
+    else:
+        phone = normalize_wa_phone(raw)
+        if phone:
+            target_keys = [
+                key
+                for key, row in alerts.items()
+                if isinstance(row, dict) and row.get("phone") == phone
+            ]
+    if not target_keys:
         return False
-    alerts[key]["status"] = "resolved"
-    alerts[key]["resolved_at"] = _now_iso()
+    for key in target_keys:
+        alerts[key]["status"] = "resolved"
+        alerts[key]["resolved_at"] = _now_iso()
     _save_handoffs(alerts)
     return True
 

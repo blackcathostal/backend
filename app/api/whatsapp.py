@@ -48,10 +48,10 @@ def list_whatsapp_handoffs(
     return {"items": items, "count": len(items)}
 
 
-@router.post("/handoffs/{phone}/resolve")
+@router.post("/handoffs/{handoff_id}/resolve")
 def resolve_whatsapp_handoff(
-    phone: str,
+    handoff_id: str,
     _: Users = Depends(get_current_user),
 ) -> dict[str, Any]:
-    resolved = whatsapp_bot.resolve_handoff(phone)
+    resolved = whatsapp_bot.resolve_handoff(handoff_id)
     return {"ok": True, "resolved": resolved}
