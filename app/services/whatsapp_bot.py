@@ -15,7 +15,10 @@ import httpx
 
 from app.core.config import settings
 from app.core.database import SessionLocal
-from app.services.deepseek_instagram import deepseek_configured, generate_instagram_reply
+from app.services.deepseek_whatsapp import (
+    deepseek_configured,
+    generate_instagram_reply as generate_whatsapp_reply,
+)
 from app.services.google_review_invites import normalize_guest_phone, whatsapp_cloud_ready
 
 logger = logging.getLogger(__name__)
@@ -320,7 +323,7 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
         db = SessionLocal()
         try:
             try:
-                decision = await generate_instagram_reply(
+                decision = await generate_whatsapp_reply(
                     db=db,
                     inbound_text=inbound,
                     item_type="message",
