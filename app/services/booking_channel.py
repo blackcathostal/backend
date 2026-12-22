@@ -623,6 +623,8 @@ def remember_channel_booking(
         "guest_document_normalized": normalize_document(
             booking.get("guest_document_normalized") or document
         ),
+        "guest_email": str(booking.get("guest_email") or ""),
+        "guest_phone": str(booking.get("guest_phone") or ""),
         "start_date": str(booking.get("start_date") or ""),
         "end_date": str(booking.get("end_date") or ""),
         "room_type_code": str(booking.get("room_type_code") or ""),
@@ -995,14 +997,16 @@ async def list_guest_active_bookings(
 
 
 async def cancel_booking(*, booking_id: str) -> dict[str, Any]:
-    """Cancel an existing Motor booking (ResStatus=Cancel)."""
-    if not _motor_configured():
-        raise BookingChannelError("FNS Motor no está configurado en .env")
+    """Cancel an existing booking by sending a structured cancellation email."""
+    import asyncio
+
+    from app.services.booking_email import send_booking_cancellation_email
+    from app.services.reply_context import get_reply_channel
+
     bid = str(booking_id or "").strip()
     if not bid:
         raise BookingChannelError("Falta booking_id")
 
-    # Prefer details from local index; Motor list as fallback.
     local: dict[str, Any] | None = None
     with _BOOKINGS_LOCK:
         for row in _load_booking_index().get("bookings") or []:
@@ -1012,187 +1016,94 @@ async def cancel_booking(*, booking_id: str) -> dict[str, Any]:
 
     start = str((local or {}).get("start_date") or "")[:10]
     end = str((local or {}).get("end_date") or "")[:10]
-    room_code = str((local or {}).get("room_type_code") or "").strip() or "0"
-    rate_code = "0"
-    total = str((local or {}).get("amount_after_tax") or "0")
+    room_code = str((local or {}).get("room_type_code") or "").strip()
+    total = str((local or {}).get("amount_after_tax") or "")
     cur = str((local or {}).get("currency") or "CLP")
-    first = str((local or {}).get("guest_first_name") or "Guest")
-    last = str((local or {}).get("guest_last_name") or "Guest")
+    first = str((local or {}).get("guest_first_name") or "")
+    last = str((local or {}).get("guest_last_name") or "")
+    doc = str((local or {}).get("guest_document") or "")
+    doc_type = str((local or {}).get("guest_document_type") or "")
+    email = str((local or {}).get("guest_email") or "")
+    phone = str((local or {}).get("guest_phone") or "")
 
-    fns_id = str((local or {}).get("fns_id") or "").strip()
-    if not start or not end or (not fns_id and not room_code):
-        # Look up near-term list for this UniqueID (narrow window when we know dates).
-        today = datetime.now(timezone.utc).date()
-        look_start = today - timedelta(days=7)
-        look_end = today + timedelta(days=120)
-        if start:
-            try:
-                look_start = min(
-                    look_start,
-                    datetime.strptime(start[:10], "%Y-%m-%d").date() - timedelta(days=2),
-                )
-            except ValueError:
-                pass
-        if end:
-            try:
-                look_end = max(
-                    look_end,
-                    datetime.strptime(end[:10], "%Y-%m-%d").date() + timedelta(days=2),
-                )
-            except ValueError:
-                pass
-        listed = await list_bookings(
-            start_date=look_start.isoformat(),
-            end_date=look_end.isoformat(),
-        )
-        match = next(
-            (
-                row
-                for row in listed.get("bookings") or []
-                if str(row.get("booking_id") or "") == bid
-                or str(row.get("fns_id") or "") == bid
-            ),
-            None,
-        )
-        if not match:
-            raise BookingChannelError("No encontré esa reserva para cancelar", details=bid)
-        start = str(match.get("start_date") or start)[:10]
-        end = str(match.get("end_date") or end)[:10]
-        total = str(match.get("amount_after_tax") or total)
-        cur = str(match.get("currency") or cur)
-        first = str(match.get("guest_first_name") or first)
-        last = str(match.get("guest_last_name") or last)
-        fns_id = str(match.get("fns_id") or fns_id).strip()
-        room_code = str(match.get("room_type_code") or room_code).strip() or room_code
-
-    # OTA ids are Type 5 (BC-...). FNSMANAGER numeric ids are Type 14.
-    # Sending Type 14 with a BC- id makes Motor fail/confuse ("La reserva ya existe").
-    if fns_id:
-        unique_id: dict[str, str] = {"Type": "14", "ID": fns_id}
-    elif bid.upper().startswith("BC-"):
-        unique_id = {"Type": "5", "ID": bid}
-    else:
-        unique_id = {"Type": "14", "ID": bid}
-
-    stamp = _now_stamp()
-    body = {
-        "auth": {"channel_id": str(settings.fns_channel_id)},
-        "reserva": {
-            "TimeStamp": stamp,
-            "ResStatus": "Cancel",
-            "HotelReservations": {
-                "HotelReservation": {
-                    "CreateDateTime": stamp,
-                    "CancellationDateTime": stamp,
-                    "UniqueID": unique_id,
-                    "RoomStays": {
-                        "RoomStay": [
-                            {
-                                "RoomTypes": {
-                                    "RoomType": {
-                                        "NumberOfUnits": "1",
-                                        "RoomTypeCode": room_code or "0",
-                                    }
-                                },
-                                "RatePlans": {"RatePlan": {"RatePlanCode": rate_code}},
-                                "GuestCounts": {
-                                    "GuestCount": [
-                                        {"Count": "1", "AgeQualifyingCode": "10"}
-                                    ]
-                                },
-                                "ResGuests": {
-                                    "ResGuest": {
-                                        "Profiles": {
-                                            "ProfileInfo": [
-                                                {
-                                                    "Profile": {
-                                                        "Customer": {
-                                                            "PersonName": {
-                                                                "GivenName": first,
-                                                                "Surname": last,
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            ]
-                                        }
-                                    }
-                                },
-                                "Total": {
-                                    "AmountAfterTax": total,
-                                    "CurrencyCode": cur,
-                                },
-                            }
-                        ]
-                    },
-                    "ResGlobalInfo": {
-                        "TimeSpan": {"Start": start, "End": end},
-                        "Total": {
-                            "AmountAfterTax": total,
-                            "CurrencyCode": cur,
-                        },
-                        "BasicPropertyInfo": {
-                            "HotelCode": str(settings.fns_hotel_id),
-                        },
-                        "Remarks": "Cancelación solicitada por huésped Instagram/Facebook",
-                    },
-                }
-            },
-        },
-    }
-    url = _motor_url("/booking_json.php")
-    async with httpx.AsyncClient(timeout=60.0) as client:
-        response = await client.post(url, json=body, auth=_auth())
-    text = response.text
-    if response.status_code >= 400:
-        raise BookingChannelError(
-            f"Motor cancel HTTP {response.status_code}",
-            details=text[:800],
-        )
-    try:
-        payload = response.json() if text.strip() else {}
-    except Exception:
-        payload = {"raw": text[:800]}
-
-    if not _motor_success(payload):
-        err = _motor_error_text(payload) or "Motor no confirmó la cancelación"
-        # Already cancelled / not found → treat as cancelled for the guest.
-        low = err.lower()
-        if any(
-            part in low
-            for part in (
-                "no existe",
-                "not found",
-                "ya cancel",
-                "already cancel",
-                "no encontr",
-            )
-        ):
-            _mark_local_booking_cancelled(bid)
-            return {
-                "ok": True,
-                "booking_id": bid,
-                "fns_id": fns_id,
-                "status": "Cancel",
-                "start_date": start,
-                "end_date": end,
-                "guest": f"{first} {last}".strip(),
-                "motor_response": payload,
-                "already_cancelled": True,
-                "message": f"La reserva {bid} ya estaba cancelada ({start} al {end}).",
-            }
-        raise BookingChannelError(err, details=payload)
-
+    result = await asyncio.to_thread(
+        send_booking_cancellation_email,
+        booking_id=bid,
+        start_date=start,
+        end_date=end,
+        room_type_code=room_code,
+        amount_after_tax=total,
+        currency=cur,
+        guest_first_name=first,
+        guest_last_name=last,
+        guest_document=doc,
+        guest_document_type=doc_type,
+        guest_email=email,
+        guest_phone=phone,
+        channel=get_reply_channel(),
+    )
     _mark_local_booking_cancelled(bid)
-    logger.info("FNS booking cancelled external_id=%s fns_id=%s", bid, fns_id or "-")
-    return {
-        "ok": True,
-        "booking_id": bid,
-        "fns_id": fns_id,
-        "status": "Cancel",
-        "start_date": start,
-        "end_date": end,
-        "guest": f"{first} {last}".strip(),
-        "motor_response": payload,
-        "message": f"Reserva {bid} cancelada ({start} al {end}).",
-    }
+    logger.info("Booking cancellation email sent booking_id=%s", bid)
+    return result
+
+
+async def update_booking(
+    *,
+    old_booking_id: str,
+    old_start_date: str = "",
+    old_end_date: str = "",
+    old_room_type_code: str = "",
+    start_date: str,
+    end_date: str,
+    room_type_code: str,
+    rate_plan_code: str = "0",
+    amount_after_tax: str | float | int,
+    currency: str = "CLP",
+    units: int = 1,
+    adults: int = 2,
+    children: int = 0,
+    guest_first_name: str,
+    guest_last_name: str,
+    guest_document: str = "",
+    guest_document_type: str = "",
+    guest_email: str = "",
+    guest_phone: str = "",
+    remarks: str = "",
+) -> dict[str, Any]:
+    """Update an existing booking by sending a structured modification email."""
+    import asyncio
+
+    from app.services.booking_email import send_booking_update_email
+    from app.services.reply_context import get_reply_channel
+
+    result = await asyncio.to_thread(
+        send_booking_update_email,
+        old_booking_id=old_booking_id,
+        old_start_date=old_start_date,
+        old_end_date=old_end_date,
+        old_room_type_code=old_room_type_code,
+        start_date=start_date,
+        end_date=end_date,
+        room_type_code=room_type_code,
+        rate_plan_code=rate_plan_code,
+        amount_after_tax=amount_after_tax,
+        currency=currency,
+        units=units,
+        adults=adults,
+        children=children,
+        guest_first_name=guest_first_name,
+        guest_last_name=guest_last_name,
+        guest_document=guest_document,
+        guest_document_type=guest_document_type,
+        guest_email=guest_email,
+        guest_phone=guest_phone,
+        remarks=remarks,
+        channel=get_reply_channel(),
+    )
+    _mark_local_booking_cancelled(old_booking_id)
+    logger.info(
+        "Booking update email sent old_booking_id=%s new_booking_id=%s",
+        old_booking_id,
+        result.get("booking_id"),
+    )
+    return result

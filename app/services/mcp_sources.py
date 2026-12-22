@@ -1493,21 +1493,16 @@ async def change_room_booking_tool(
     ):
         day_rates_json = str(match.get("booking_day_rates_json"))
 
-    try:
-        cancelled = await cancel_booking(booking_id=old_id)
-    except BookingChannelError as exc:
-        return {
-            "ok": False,
-            "error": str(exc),
-            "details": getattr(exc, "details", None),
-            "message": "No pude cancelar la reserva anterior; no creé la nueva.",
-            "old_booking": old_row,
-        }
-
     create_document = document or str(old_row.get("guest_document") or "").strip()
     create_doc_type = guest_document_type or str(old_row.get("guest_document_type") or "")
     try:
-        created = await _create_and_remember_booking(
+        from app.services.booking_channel import update_booking
+
+        created = await update_booking(
+            old_booking_id=old_id,
+            old_start_date=str(old_row.get("start_date") or ""),
+            old_end_date=str(old_row.get("end_date") or ""),
+            old_room_type_code=str(old_row.get("room_type_code") or ""),
             start_date=start_date,
             end_date=end_date,
             room_type_code=room_type_code,
@@ -1520,24 +1515,24 @@ async def change_room_booking_tool(
             adults=adults,
             children=children,
             units=units,
-            guest_email=guest_email,
-            guest_phone=guest_phone,
+            guest_email=guest_email or str(old_row.get("guest_email") or ""),
+            guest_phone=guest_phone or str(old_row.get("guest_phone") or ""),
             remarks=remarks
             or f"Cambio de reserva (reemplaza {old_id}) Black Cat bot",
-            day_rates_json=day_rates_json,
         )
+        remember_channel_booking(
+            booking=created,
+            username=get_reply_username(),
+            channel=get_reply_channel(),
+        )
+        cancelled = {"ok": True, "booking_id": old_id, "status": "Cancel"}
     except BookingChannelError as exc:
         return {
             "ok": False,
             "error": str(exc),
             "details": getattr(exc, "details", None),
-            "cancelled_old": True,
-            "cancelled_booking_id": old_id,
-            "message": (
-                f"Cancelé la reserva anterior ({old_id}) pero falló crear la nueva. "
-                "Pide disculpas y ofrece reintentar create_room_booking "
-                "con confirm_extra_booking=true."
-            ),
+            "message": "No pude enviar la actualización de la reserva.",
+            "old_booking": old_row,
         }
 
     return {
