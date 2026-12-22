@@ -103,6 +103,21 @@ def _looks_like_complaint(text: str) -> bool:
     return any(re.search(pattern, lowered) for pattern in _COMPLAINT_PATTERNS)
 
 
+_SUGGESTION_PATTERNS = (
+    r"sugerencia|sugerir|sugerencias",
+    r"canal (m[aá]s )?formal|(otra|una) (v[ií]a|forma|manera) (m[aá]s )?formal",
+    r"(dejar|hacer|colocar|poner) (un|una) (comentario|observaci[oó]n)",
+)
+
+
+def _looks_like_suggestion_request(text: str) -> bool:
+    """True when the guest wants to leave a suggestion or use a formal channel."""
+    lowered = str(text or "").lower()
+    if not lowered.strip():
+        return False
+    return any(re.search(pattern, lowered) for pattern in _SUGGESTION_PATTERNS)
+
+
 def _load_threads() -> dict[str, Any]:
     data = _read_json(THREAD_FILE, {})
     return data if isinstance(data, dict) else {}
@@ -695,6 +710,23 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
             reason_text = str(decision.get("reason") or "").strip()
             decision["reason"] = (
                 f"{reason_text} | complaint_escalation" if reason_text else "complaint_escalation"
+            )
+            decision["image_urls"] = []
+            decision["map_image_url"] = ""
+        elif _looks_like_suggestion_request(inbound):
+            # Suggestions always go to the formal email channel, never "write
+            # it here and I will register it".
+            if "reservas@blackcathostal.com" not in message.lower():
+                message = (
+                    "Claro, puedes enviar tu sugerencia a "
+                    "reservas@blackcathostal.com y queda registrada formalmente en el hotel."
+                )
+            action = "reply"
+            reason_text = str(decision.get("reason") or "").strip()
+            decision["reason"] = (
+                f"{reason_text} | suggestion_email_redirect"
+                if reason_text
+                else "suggestion_email_redirect"
             )
             decision["image_urls"] = []
             decision["map_image_url"] = ""
