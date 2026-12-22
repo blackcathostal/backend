@@ -97,13 +97,6 @@ def _load_seen() -> set[str]:
     return set()
 
 
-def clear_whatsapp_history() -> dict[str, Any]:
-    _write_json(THREAD_FILE, {})
-    _write_json(SEEN_FILE, [])
-    _save_handoffs({})
-    return {"ok": True, "cleared": ["threads", "seen", "handoffs"]}
-
-
 def _load_handoffs() -> dict[str, dict[str, Any]]:
     data = _read_json(HANDOFF_FILE, {})
     return data if isinstance(data, dict) else {}
