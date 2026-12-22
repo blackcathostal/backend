@@ -443,10 +443,10 @@ async def create_booking(
     day_rates: list[dict[str, str]] | None = None,
     external_id: str | None = None,
 ) -> dict[str, Any]:
-    """Create booking via FNS admin extranet (Motor booking_json is not used)."""
+    """Create booking by sending a structured reservation email to the configured hostel address."""
     import asyncio
 
-    from app.services.extranet_web_booking import create_booking_via_extranet
+    from app.services.booking_email import send_booking_request_email
     from app.services.reply_context import get_reply_channel
 
     start = str(start_date or "").strip()
@@ -463,7 +463,7 @@ async def create_booking(
         raise BookingChannelError("Falta amount_after_tax")
 
     return await asyncio.to_thread(
-        create_booking_via_extranet,
+        send_booking_request_email,
         start_date=start,
         end_date=end,
         room_type_code=room_code,

@@ -4,13 +4,40 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 
 from app.core.security import get_current_user
 from app.models.users import Users
-from app.services import whatsapp_bot
+from app.services import booking_email, whatsapp_bot
 
 router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
+
+
+class BookingEmailUpdate(BaseModel):
+    email: str
+
+
+@router.get("/booking-email")
+def get_booking_email(
+    _: Users = Depends(get_current_user),
+) -> dict[str, Any]:
+    return {
+        "email": booking_email.get_booking_recipient_email(),
+        "default_email": booking_email.DEFAULT_BOOKING_RECIPIENT_EMAIL,
+    }
+
+
+@router.put("/booking-email")
+def update_booking_email(
+    payload: BookingEmailUpdate,
+    _: Users = Depends(get_current_user),
+) -> dict[str, Any]:
+    try:
+        saved = booking_email.set_booking_recipient_email(payload.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "email": saved}
 
 
 @router.get("/handoffs")
