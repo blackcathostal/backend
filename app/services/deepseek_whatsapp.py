@@ -671,6 +671,8 @@ def system_prompt_for_reply(extra: str = "", *, is_follow_up: bool = False) -> s
         "- Voluntariado/gratis: no estamos aceptando voluntariado (amable y corto).\n"
         "- Cédula/pasaporte/beneficio dudoso: no inventes; dilo breve y avisa que el equipo lo revisará por aquí.\n"
         "- Ya estás en WhatsApp: NUNCA derives a WhatsApp, nunca digas «escribe por WhatsApp» ni mandes links wa.me.\n"
+        "- Volumen, varias habitaciones, cotización grupal/corporativa o eventos: deriva a una persona "
+        "del equipo (action escalate); no cotices tú.\n"
         "- Si NO sabes una respuesta: NO inventes. Deriva a una persona del equipo del hotel "
         "(action escalate) con un mensaje breve y profesional avisando que te atenderá una persona por aquí.\n"
         "- NUNCA digas que confirmas o hablas con recepción.\n"
@@ -1402,6 +1404,74 @@ def _unknown_whatsapp_reply(
         "model": f"rule:{reason}",
         "map_image_url": "",
         "maps_url": "",
+    }
+
+
+_VOLUME_EVENT_PATTERNS = (
+    r"\b(varias|m[aá]s\s+de\s+una|m[uú]ltiples|distintas|diferentes)\s+(habitaciones|cuartos|piezas)\b",
+    r"\bhabitaciones?\s+(para\s+)?(un\s+)?grupo\b",
+    r"\bgrupo\s+de\s+(?:\d+|veinte|treinta|quince|diez|cinco)",
+    r"\bviajamos\s+en\s+grupo\b",
+    r"\b(corporativ[oa]|empresarial|convenio|tarifa\s+especial|precio\s+especial|descuento\s+por\s+volumen|volumen|mayorista|para\s+una\s+empresa|para\s+la\s+empresa)\b",
+    r"\b(cotiz[a-záéíóúñ]*|proforma)\b",
+    r"\b(evento|eventos|boda|fiesta\s+privada|actividad\s+privada|arriendo\s+completo|hotel\s+completo|todo\s+el\s+hotel|buyout)\b",
+    r"\b(cumplea[ñn]os|celebraci[oó]n|coctel|c[oó]ctel|conferencia|seminario)\b",
+    r"\bmatrimonio\s+(para|con|de\s+\d)",
+    r"\breuni[oó]n\s+(privada|corporativa|para\s+\d|de\s+\d)",
+)
+
+
+def _looks_like_volume_quote_or_event(text: str) -> bool:
+    sample = f" {(text or '').lower()} "
+    for pattern in _VOLUME_EVENT_PATTERNS:
+        if re.search(pattern, sample):
+            return True
+    for match in re.finditer(r"\b(\d+)\s*(o\s*m[aá]s\s*)?(habitaciones|cuartos|piezas)\b", sample):
+        try:
+            if int(match.group(1)) >= 2:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def _volume_quote_event_reply(
+    *,
+    inbound_text: str,
+    is_follow_up: bool,
+    prior: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    prior_texts = [
+        str(turn.get("content") or "")
+        for turn in (prior or [])
+        if turn.get("role") == "user"
+    ]
+    lang = _conversation_language([*prior_texts, inbound_text], default="es")
+    if lang == "en":
+        message = (
+            "That kind of quote is coordinated directly by a member of our hotel team. "
+            "I'm handing you over so they can assist you here."
+        )
+    elif lang == "pt":
+        message = (
+            "Esse tipo de cotação é coordenado diretamente por uma pessoa da nossa equipe. "
+            "Vou te transferir para que te atendam por aqui."
+        )
+    else:
+        message = (
+            "Ese tipo de cotización lo coordina directamente una persona de nuestro equipo. "
+            "Te paso con alguien del hotel para que te atienda por aquí."
+        )
+    message = apply_time_greeting(message, is_follow_up=is_follow_up)
+    message = sanitize_outbound_message(message)
+    return {
+        "action": "escalate",
+        "message": message,
+        "reason": "volume_quote_or_event_handoff",
+        "model": "rule:volume_quote_event",
+        "map_image_url": "",
+        "maps_url": "",
+        "image_urls": [],
     }
 
 
@@ -2186,6 +2256,17 @@ async def generate_instagram_reply(
     # Public comments: no prices and no WhatsApp link. Invite a private message.
     if is_public and looks_like_hotel_inquiry(inbound_text):
         return _public_dm_invite_reply(inbound_text)
+    if str(channel or "").strip().lower() in {"whatsapp", "wa"} and not is_public:
+        volume_blob = " ".join(
+            [str(turn.get("content") or "") for turn in prior[-4:] if turn.get("role") == "user"]
+            + [inbound_text or ""]
+        )
+        if _looks_like_volume_quote_or_event(volume_blob):
+            return _volume_quote_event_reply(
+                inbound_text=inbound_text,
+                is_follow_up=is_follow_up,
+                prior=prior,
+            )
     # On foreign/collab reels, prices/booking are redirected to DM by the caller.
     # Always quote our FAQ CLP rates — never Motor/USD — even for booking pilot users.
     if _looks_like_price_question(inbound_text) and not is_public:
