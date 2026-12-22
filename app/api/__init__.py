@@ -36,6 +36,7 @@ from app.api import (
     suppliers,
     tax_documents,
     terms,
+    whatsapp,
 )
 
 api_router = APIRouter()
@@ -58,6 +59,7 @@ api_router.include_router(reviews.router)
 api_router.include_router(places.router)
 api_router.include_router(inquiries.router)
 api_router.include_router(short_links.router)
+api_router.include_router(whatsapp.router)
 api_router.include_router(instagram.router)
 api_router.include_router(facebook.router)
 api_router.include_router(google_review_invites.router)

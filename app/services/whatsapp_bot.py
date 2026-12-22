@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 THREAD_FILE = settings.uploads_dir / "cache" / "whatsapp_bot_threads.json"
 SEEN_FILE = settings.uploads_dir / "cache" / "whatsapp_bot_seen.json"
+HANDOFF_FILE = settings.uploads_dir / "cache" / "whatsapp_handoff_alerts.json"
 MAX_THREAD_TURNS = 24
 DEBOUNCE_SECONDS = 2.5
 
@@ -94,6 +95,63 @@ def _load_seen() -> set[str]:
     if isinstance(data, dict):
         return {str(x) for x in (data.get("ids") or []) if str(x).strip()}
     return set()
+
+
+def _load_handoffs() -> dict[str, dict[str, Any]]:
+    data = _read_json(HANDOFF_FILE, {})
+    return data if isinstance(data, dict) else {}
+
+
+def _save_handoffs(data: dict[str, dict[str, Any]]) -> None:
+    _write_json(HANDOFF_FILE, data)
+
+
+def record_handoff(
+    *,
+    phone: str,
+    guest_message: str,
+    bot_message: str,
+    reason: str = "",
+) -> dict[str, Any]:
+    key = normalize_wa_phone(phone)
+    if not key:
+        return {}
+    alerts = _load_handoffs()
+    entry = {
+        "phone": key,
+        "guest_message": str(guest_message or "").strip()[:500],
+        "bot_message": str(bot_message or "").strip()[:500],
+        "reason": str(reason or "human_handoff").strip()[:120],
+        "created_at": _now_iso(),
+        "status": "pending",
+    }
+    alerts[key] = entry
+    _save_handoffs(alerts)
+    return entry
+
+
+def list_pending_handoffs() -> list[dict[str, Any]]:
+    alerts = _load_handoffs()
+    pending = [
+        row
+        for row in alerts.values()
+        if isinstance(row, dict) and row.get("status") == "pending"
+    ]
+    pending.sort(key=lambda row: str(row.get("created_at") or ""), reverse=True)
+    return pending
+
+
+def resolve_handoff(phone: str) -> bool:
+    key = normalize_wa_phone(phone)
+    if not key:
+        return False
+    alerts = _load_handoffs()
+    if key not in alerts:
+        return False
+    alerts[key]["status"] = "resolved"
+    alerts[key]["resolved_at"] = _now_iso()
+    _save_handoffs(alerts)
+    return True
 
 
 def _mark_seen(message_id: str) -> None:
@@ -468,6 +526,13 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
 
         send_result = await send_whatsapp_text(to_phone=key, body=message)
         append_thread_turn(key, "assistant", message)
+        if action == "escalate":
+            record_handoff(
+                phone=key,
+                guest_message=inbound,
+                bot_message=message,
+                reason=str(decision.get("reason") or "human_handoff"),
+            )
 
         images_to_send: list[str] = []
         for raw_url in decision.get("image_urls") or []:
