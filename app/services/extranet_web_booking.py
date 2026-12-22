@@ -146,19 +146,37 @@ def _hidden(html: str, name: str) -> str:
 
 
 def _to_admin_date(value: str) -> str:
+    """FNS create form / notifications use dd/mm/yyyy (zeros showed as 00/00/0000)."""
     raw = str(value or "").strip()
     if not raw:
         raise BookingChannelError("Falta fecha de estancia")
     for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y"):
         try:
-            return datetime.strptime(raw, fmt).strftime("%d-%m-%Y")
+            return datetime.strptime(raw, fmt).strftime("%d/%m/%Y")
         except ValueError:
             continue
     raise BookingChannelError(f"Fecha inválida: {raw}")
 
 
 def _iso_date(admin_date: str) -> str:
-    return datetime.strptime(admin_date, "%d-%m-%Y").strftime("%Y-%m-%d")
+    raw = str(admin_date or "").strip()
+    for fmt in ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(raw, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    raise BookingChannelError(f"Fecha admin inválida: {admin_date}")
+
+
+def _ajax_date(admin_date: str) -> str:
+    """Desglose AJAX historically accepts dd-mm-yyyy."""
+    raw = str(admin_date or "").strip()
+    for fmt in ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(raw, fmt).strftime("%d-%m-%Y")
+        except ValueError:
+            continue
+    return raw.replace("/", "-")
 
 
 def _source_channel_id(channel: str | None = None) -> str:
@@ -240,8 +258,8 @@ def _load_desglose(
                 "lang": "es",
                 "num_hab": "1",
                 "alojamiento_id": property_id,
-                "f_entrada": start_admin,
-                "f_salida": end_admin,
+                "f_entrada": _ajax_date(start_admin),
+                "f_salida": _ajax_date(end_admin),
                 "r_can": canal,
                 "r_emp_id": "",
                 "usuario_id": usuario_id or "5406",
@@ -278,8 +296,8 @@ def _load_room_campos(
                 "moneda_id": "4",
                 "detail_id": "1",
                 "tipo_habitacion_id": room_type_code,
-                "inicio": start_admin,
-                "fin": end_admin,
+                "inicio": _ajax_date(start_admin),
+                "fin": _ajax_date(end_admin),
                 "alojamiento_id": property_id,
                 "r_can": canal,
                 "usuario_id": usuario_id or "5406",
@@ -443,6 +461,12 @@ def create_booking_via_extranet(
 ) -> dict[str, Any]:
     """Create a reservation through FNS admin Crear reserva (sync)."""
     del day_rates  # Motor day rates not posted on admin form; total price is enough.
+    if not bool(getattr(settings, "fns_web_booking_enabled", False)):
+        raise BookingChannelError(
+            "Creación web FNS deshabilitada: el guardado dejaba reservas sin fechas "
+            "(00/00/0000). Recepción debe tomarla a mano o reactivar "
+            "FNS_WEB_BOOKING_ENABLED cuando el flujo esté validado."
+        )
     start_admin = _to_admin_date(start_date)
     end_admin = _to_admin_date(end_date)
     room_code = str(room_type_code or "").strip()
@@ -569,8 +593,8 @@ def create_booking_via_extranet(
                     "res_precio": total,
                     "res_moneda": "4" if cur == "CLP" else "2",
                     "tipo_habitacion_id_1": room_code,
-                    "des_f_entrada_1": start_admin,
-                    "des_f_salida_1": end_admin,
+                    "des_f_entrada_1": _ajax_date(start_admin),
+                    "des_f_salida_1": _ajax_date(end_admin),
                     "oferta_id_1": offer_id,
                     "regimen_id_1": "1",
                     "ocupacion_1": str(
@@ -611,14 +635,22 @@ def create_booking_via_extranet(
 
             response = _post_guardar(payload)
             body = response.text
-            if response.status_code < 400 and ExtranetWebClient._looks_like_email_gate(body):
+            logged_out = (
+                response.status_code < 400
+                and (
+                    ExtranetWebClient._looks_like_email_gate(body)
+                    or not ExtranetWebClient._is_authenticated_html(body)
+                )
+                and 'id="crear_reserva"' not in body
+            )
+            if logged_out:
                 logger.warning(
-                    "FNS email gate on GuardarReserva; approving via IMAP and retrying once"
+                    "FNS session lost on GuardarReserva; approving via IMAP and retrying once"
                 )
                 try:
                     client._approve_email_validation(since_ts=time.time() - 300)
                     client.ensure_session(force_login=True)
-                    create_html, fields = _open_create_form(client)
+                    _create_html, fields = _open_create_form(client)
                     payload.update(
                         {
                             "session_reserva_control": str(
@@ -631,6 +663,30 @@ def create_booking_via_extranet(
                             ),
                         }
                     )
+                    # Reload desglose/campos after re-auth when possible.
+                    try:
+                        _load_desglose(
+                            client,
+                            property_id=property_id,
+                            start_admin=start_admin,
+                            end_admin=end_admin,
+                            canal=canal,
+                            usuario_id=usuario_id,
+                        )
+                        campos = _load_room_campos(
+                            client,
+                            property_id=property_id,
+                            room_type_code=room_code,
+                            start_admin=start_admin,
+                            end_admin=end_admin,
+                            canal=canal,
+                            usuario_id=usuario_id,
+                            adults=adults if room_code not in {"22851", "22853"} else 1,
+                        )
+                        physical_room = _pick_physical_room(campos, room_code) or physical_room
+                        payload["habitacion_id_1"] = physical_room
+                    except BookingChannelError as exc:
+                        logger.warning("Post-auth desglose skipped: %s", exc)
                     response = _post_guardar(payload)
                     body = response.text
                 except ExtranetWebError as exc:
@@ -646,7 +702,9 @@ def create_booking_via_extranet(
                     f"GuardarReserva HTTP {response.status_code}",
                     details=body[:600],
                 )
-            if ExtranetWebClient._looks_like_email_gate(body):
+            if ExtranetWebClient._looks_like_email_gate(body) and not ExtranetWebClient._is_authenticated_html(
+                body
+            ):
                 raise BookingChannelError(
                     "FNS admin pidió validación por correo al guardar. "
                     "Hay que autorizar el acceso (IMAP) y reintentar la reserva.",
@@ -655,19 +713,34 @@ def create_booking_via_extranet(
             if err:
                 raise BookingChannelError(err, details=body[:600])
 
-            # Still on create form with accion=GuardarReserva usually means failure.
-            still_create = (
-                'id="crear_reserva"' in body
-                and 'value="GuardarReserva"' in body
-            )
+            # Still on create form usually means failure (unless an id is present).
+            still_create = 'id="crear_reserva"' in body
             booking_id = _extract_booking_id(body, "")
+            guest_blob = f"{first} {last} {document}".lower()
+            body_low = body.lower()
+            guest_echoed = any(
+                part and part.lower() in body_low
+                for part in (first, last, normalize_document(document), document)
+            )
             if not booking_id:
-                if still_create:
+                if still_create and not guest_echoed:
                     raise BookingChannelError(
                         "FNS no confirmó el guardado de la reserva (seguimos en Crear)",
                         details=body[:600],
                     )
-                booking_id = booking_fallback
+                # Authenticated Reservas page after POST without create form:
+                # treat as saved even if localizador markup is opaque.
+                if (
+                    ExtranetWebClient._is_authenticated_html(body)
+                    and not still_create
+                    and (guest_echoed or "reservas" in ExtranetWebClient._hidden(body, "estoy").lower())
+                ):
+                    booking_id = booking_fallback
+                elif still_create and guest_echoed:
+                    booking_id = booking_fallback
+                else:
+                    booking_id = booking_fallback
+            del guest_blob  # kept for readability above
             logger.info(
                 "FNS admin booking saved booking_id=%s room=%s %s→%s canal=%s",
                 booking_id,

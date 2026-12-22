@@ -162,6 +162,12 @@ class ExtranetWebClient:
 
     @classmethod
     def _looks_like_email_gate(cls, html: str) -> bool:
+        """Detect FNS IP/email validation interstitial or login gate.
+
+        Important: the Crear reserva form itself contains many "email/correo"
+        fields, so we must NOT treat the whole HTML body as evidence.
+        Prefer hidden alert/mensaje/error + login markers.
+        """
         low = html.lower()
         mensaje = " ".join(
             [
@@ -170,15 +176,28 @@ class ExtranetWebClient:
                 cls._hidden(html, "error"),
             ]
         ).lower()
-        blob = f"{mensaje} {low}"
-        if any(hint in blob for hint in EMAIL_GATE_HINTS) and (
-            "correo" in blob or "mail" in blob or "enviad" in blob
+        # Explicit validation copy in alert/mensaje.
+        if mensaje and any(hint in mensaje for hint in EMAIL_GATE_HINTS) and (
+            "correo" in mensaje
+            or "mail" in mensaje
+            or "enviad" in mensaje
+            or "validaci" in mensaje
+            or "autoriz" in mensaje
         ):
             return True
-        # Still on login without session markers after ComprobarUser.
-        if "member_login" in low or cls._hidden(html, "estoy").lower() == "entrada":
-            if "comprobaruser" in cls._hidden(html, "accion").lower():
+        # Login / Entrada page after session drop.
+        estoy = cls._hidden(html, "estoy").lower()
+        accion = cls._hidden(html, "accion").lower()
+        if "member_login" in low or estoy == "entrada":
+            if "comprobaruser" in accion or "rpassword" in low or 'name="login"' in low:
                 return True
+        # Unauthenticated landing with validation wording near the top.
+        head = low[:2500]
+        if not cls._is_authenticated_html(html) and (
+            ("validaci" in head and ("correo" in head or "mail" in head))
+            or ("autoriz" in head and ("correo" in head or "mail" in head))
+        ):
+            return True
         return False
 
     def _get(self, path: str) -> httpx.Response:

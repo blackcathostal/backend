@@ -164,6 +164,8 @@ class Settings(BaseSettings):
     fns_web_user: str = ""
     fns_web_password: str = ""
     fns_web_base_url: str = "https://adminchile1.fnsmanager.com"
+    # Off until GuardarReserva persists real stay dates (avoid 00/00/0000 stubs).
+    fns_web_booking_enabled: bool = False
     fns_imap_host: str = "imap.gmail.com"
     fns_imap_port: int = 993
     fns_imap_user: str = ""
