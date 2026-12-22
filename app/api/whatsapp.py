@@ -63,10 +63,11 @@ def resolve_whatsapp_handoff(
 
 @router.get("/threads")
 def list_whatsapp_threads(
+    days: int = 10,
     _: Users = Depends(get_current_user),
 ) -> dict[str, Any]:
-    items = whatsapp_bot.list_threads()
-    return {"items": items, "count": len(items)}
+    items = whatsapp_bot.list_threads(days=days)
+    return {"items": items, "count": len(items), "days": days}
 
 
 @router.post("/threads/{phone}/reply")

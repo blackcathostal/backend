@@ -202,12 +202,20 @@ def resolve_handoff(identifier: str) -> bool:
     return True
 
 
-def list_threads() -> list[dict[str, Any]]:
-    """Return all WhatsApp conversation threads sorted by most recent update."""
+def list_threads(days: int = 10) -> list[dict[str, Any]]:
+    """Return WhatsApp conversation threads sorted by most recent update (last N days)."""
+    from datetime import timedelta
+
     threads = _load_threads()
+    cutoff_iso = ""
+    if days and days > 0:
+        cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=int(days))).isoformat()
     items: list[dict[str, Any]] = []
     for phone, entry in threads.items():
         if not isinstance(entry, dict):
+            continue
+        updated_at = str(entry.get("updated_at") or "")
+        if cutoff_iso and updated_at and updated_at < cutoff_iso:
             continue
         turns = [
             {
@@ -224,7 +232,7 @@ def list_threads() -> list[dict[str, Any]]:
                 "turns": turns,
                 "turn_count": len(turns),
                 "last_message": last_message,
-                "updated_at": str(entry.get("updated_at") or ""),
+                "updated_at": updated_at,
             }
         )
     items.sort(key=lambda row: row.get("updated_at") or "", reverse=True)
