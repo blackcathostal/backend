@@ -754,6 +754,21 @@ def _extract_json(text: str) -> dict[str, Any]:
             "message": cleaned,
             "reason": "plain_text_fallback",
         }
+    # Truncated/malformed JSON: salvage the "message" field when present.
+    salvaged = re.search(r'"message"\s*:\s*"((?:[^"\\]|\\.)*)', cleaned)
+    if salvaged:
+        try:
+            text = json.loads(f'"{salvaged.group(1)}"')
+        except json.JSONDecodeError:
+            text = salvaged.group(1)
+        text = str(text or "").strip()
+        if text:
+            action_match = re.search(r'"action"\s*:\s*"(reply|escalate)"', cleaned)
+            return {
+                "action": action_match.group(1) if action_match else "reply",
+                "message": text,
+                "reason": "malformed_json_salvaged",
+            }
     raise DeepSeekError("DeepSeek no devolvió JSON válido", details=raw[:500])
 
 
@@ -1848,6 +1863,7 @@ async def _run_reply_loop(
     fns_tool_failed = False
     availability_nudge_sent = False
     wa_booking_progress_sent = False
+    json_retry_used = False
 
     async with httpx.AsyncClient(timeout=45.0) as client:
         for _ in range(7):
@@ -1968,7 +1984,23 @@ async def _run_reply_loop(
                 continue
 
             content = (message.get("content") or "").strip()
-            data = _extract_json(content)
+            try:
+                data = _extract_json(content)
+            except DeepSeekError:
+                if json_retry_used:
+                    raise
+                json_retry_used = True
+                messages.append({"role": "assistant", "content": content})
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            "Tu respuesta anterior no fue JSON válido. Responde de nuevo "
+                            'SOLO con un objeto JSON válido: {"action": "reply", "message": "..."}'
+                        ),
+                    }
+                )
+                continue
             action = str(data.get("action") or "").strip().lower()
             if action not in {"reply", "escalate"}:
                 action = "escalate"
