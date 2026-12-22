@@ -25,6 +25,7 @@ from app.services.booking_channel import (
     cancel_booking,
     create_booking,
     document_requires_full_name,
+    format_guest_date,
     infer_document_type,
     list_guest_active_bookings,
     remember_channel_booking,
@@ -755,7 +756,8 @@ async def search_room_availability_tool(
                 for row in shared
             ]
             priced["availability_summary"] = (
-                f"HAY CUPO en compartida {start_date}→{end_date}: "
+                f"HAY CUPO en compartida del {format_guest_date(start_date)} "
+                f"al {format_guest_date(end_date)}: "
                 + "; ".join(bits)
                 + ". Di que SÍ hay compartida y di exactamente: "
                 "«Tenemos compartidas solo para hombres y solo para mujeres; "
@@ -769,7 +771,8 @@ async def search_room_availability_tool(
             )
         else:
             priced["availability_summary"] = (
-                f"NO HAY CUPO FNS para {start_date}→{end_date}. "
+                f"NO HAY CUPO FNS del {format_guest_date(start_date)} "
+                f"al {format_guest_date(end_date)}. "
                 "Dilo así. NUNCA digas que sí hay cupo después ni inventes otras fechas "
                 "sin volver a llamar search_room_availability."
             )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import unicodedata
 import uuid
@@ -20,6 +21,24 @@ logger = logging.getLogger(__name__)
 
 _BOOKINGS_LOCK = threading.Lock()
 _BOOKINGS_FILE = settings.uploads_dir / "cache" / "fns_channel_bookings.json"
+
+
+_ISO_DATE_RE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
+
+
+def format_guest_date(value: str | None) -> str:
+    """YYYY-MM-DD → DD-MM-YYYY for guest-facing text (other values unchanged)."""
+    text = str(value or "").strip()
+    match = _ISO_DATE_RE.fullmatch(text[:10]) if len(text) >= 10 else None
+    if not match:
+        return text
+    year, month, day = match.groups()
+    return f"{day}-{month}-{year}"
+
+
+def format_guest_dates_in_text(text: str | None) -> str:
+    """Rewrite every ISO date inside guest-facing text as DD-MM-YYYY."""
+    return _ISO_DATE_RE.sub(lambda m: f"{m.group(3)}-{m.group(2)}-{m.group(1)}", str(text or ""))
 
 
 class BookingChannelError(Exception):
@@ -386,9 +405,11 @@ async def search_availability(
         "currency": hotel.get("currency") or body["params"]["currency"],
         "rooms": rooms_out,
         "message": (
-            f"Hay cupo ({len(rooms_out)} tipos) para {start}→{end}."
+            f"Hay cupo ({len(rooms_out)} tipos) del {format_guest_date(start)} "
+            f"al {format_guest_date(end)}."
             if rooms_out
-            else f"No hay disponibilidad para {start}→{end}."
+            else f"No hay disponibilidad del {format_guest_date(start)} "
+            f"al {format_guest_date(end)}."
         ),
     }
 

@@ -13,7 +13,11 @@ import httpx
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.services.booking_channel import booking_allowed
+from app.services.booking_channel import (
+    booking_allowed,
+    format_guest_date,
+    format_guest_dates_in_text,
+)
 from app.services.instagram_knowledge import DEEPSEEK_TOOLS, hostel_info_dict
 from app.services.mcp_sources import call_reply_tool
 from app.services.reply_context import get_reply_channel, get_reply_username, set_reply_context
@@ -2007,7 +2011,8 @@ async def _run_reply_loop(
                         # when FNS already said those dates are sold out.
                         if start and end:
                             reply_message = (
-                                f"No hay cupo para {start} → {end}. "
+                                f"No hay cupo del {format_guest_date(start)} "
+                                f"al {format_guest_date(end)}. "
                                 "¿Probamos otras fechas?"
                             )
                         else:
@@ -2015,6 +2020,7 @@ async def _run_reply_loop(
                                 "No hay cupo para esas fechas. ¿Probamos otras fechas?"
                             )
                         reason = reason or "fns_no_availability_enforced"
+            reply_message = format_guest_dates_in_text(reply_message)
             map_image_url = ""
             maps_url = ""
             image_urls: list[str] = list(room_photo_urls or [])
