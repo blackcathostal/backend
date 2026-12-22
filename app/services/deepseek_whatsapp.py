@@ -255,9 +255,9 @@ Idioma (OBLIGATORIO):
 Datos (OBLIGATORIO):
 - Precios / tipos / descripción / servicios de habitación → SOLO search_rooms (CRUD).
   NUNCA inventes habitaciones ni precios. Si search_rooms no trae dato, dilo.
-- Fotos de habitaciones → get_room_photos (o photo_urls de search_rooms). El sistema
-  manda las imágenes en el DM. Mensaje corto (“Te mando las fotos…”). NO mandes a WhatsApp
-  solo por fotos. Si no hay fotos cargadas, di blackcathostal.com (Habitaciones).
+- Fotos de habitaciones → llama SIEMPRE get_room_photos (las fotos están cargadas en el admin).
+  El sistema envía las imágenes directo aquí en WhatsApp. Mensaje corto (“Aquí tienes las fotos:”).
+  NUNCA mandes al huésped a la web (blackcathostal.com) por fotos.
 - NO digas precios ni listes habitaciones a menos que el huésped lo pida explícitamente.
   Si pide “precios”, llama search_rooms y resume SOLO lo del CRUD; detalle por tipo SOLO si pregunta por ese tipo.
 - Mensual → search_common_answers topic mensual (no inventes).
@@ -663,6 +663,8 @@ def system_prompt_for_reply(extra: str = "", *, is_follow_up: bool = False) -> s
         "- No repitas Barrio Brasil / desayuno / boutique en cada mensaje; solo si preguntan eso.\n"
         "- UN mensaje por respuesta. Corto. Sin segunda burbuja de confirmación.\n"
         "- Precios/habitaciones SOLO si lo pide; usa search_rooms (CRUD). No inventes.\n"
+        "- Fotos de habitaciones: llama SIEMPRE get_room_photos para enviarlas aquí en WhatsApp; "
+        "NUNCA mandes al huésped a blackcathostal.com por fotos.\n"
         "- «valor», «hola valor», «precios», «tarifa» = pide precios. Contesta YA con "
         "search_rooms; NO respondas solo «¿en qué te podemos ayudar?».\n"
         "- Mensual: search_common_answers. Noche: SOLO precios de search_rooms.\n"

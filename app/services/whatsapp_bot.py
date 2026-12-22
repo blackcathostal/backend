@@ -183,6 +183,51 @@ async def send_whatsapp_text(*, to_phone: str, body: str) -> dict[str, Any]:
     return {"ok": True, "whatsapp_message_id": message_id, "raw": data}
 
 
+async def send_whatsapp_image(
+    *,
+    to_phone: str,
+    image_url: str,
+    caption: str = "",
+) -> dict[str, Any]:
+    ready, detail = whatsapp_cloud_ready()
+    if not ready:
+        raise RuntimeError(detail or "WhatsApp Cloud API no configurada")
+    link = str(image_url or "").strip()
+    if not link.startswith(("http://", "https://")):
+        raise RuntimeError(f"URL de imagen inválida: {link}")
+    phone = normalize_wa_phone(to_phone)
+    if not phone:
+        raise RuntimeError("Teléfono inválido")
+
+    version = (settings.graph_api_version or "v21.0").strip()
+    phone_id = settings.whatsapp_cloud_phone_number_id.strip()
+    url = f"https://graph.facebook.com/{version}/{phone_id}/messages"
+    image_obj: dict[str, Any] = {"link": link}
+    cap = str(caption or "").strip()
+    if cap:
+        image_obj["caption"] = cap[:1024]
+    payload = {
+        "messaging_product": "whatsapp",
+        "to": phone,
+        "type": "image",
+        "image": image_obj,
+    }
+    headers = {
+        "Authorization": f"Bearer {settings.whatsapp_cloud_access_token.strip()}",
+        "Content-Type": "application/json",
+    }
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        response = await client.post(url, json=payload, headers=headers)
+    if response.status_code >= 400:
+        raise RuntimeError(f"WhatsApp image HTTP {response.status_code}: {response.text[:400]}")
+    data = response.json()
+    messages = data.get("messages") or []
+    message_id = ""
+    if messages and isinstance(messages[0], dict):
+        message_id = str(messages[0].get("id") or "")
+    return {"ok": True, "whatsapp_message_id": message_id, "raw": data}
+
+
 def _extract_inbound_text(message: dict[str, Any]) -> str:
     msg_type = str(message.get("type") or "").strip().lower()
     if msg_type == "text":
@@ -424,11 +469,32 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
 
         send_result = await send_whatsapp_text(to_phone=key, body=message)
         append_thread_turn(key, "assistant", message)
+
+        images_to_send: list[str] = []
+        for raw_url in decision.get("image_urls") or []:
+            u = str(raw_url or "").strip()
+            if u and u not in images_to_send:
+                images_to_send.append(u)
+        map_url = str(decision.get("map_image_url") or "").strip()
+        if map_url and map_url not in images_to_send:
+            images_to_send.append(map_url)
+
+        images_sent = 0
+        for img_url in images_to_send[:6]:
+            try:
+                await send_whatsapp_image(to_phone=key, image_url=img_url)
+                images_sent += 1
+            except Exception:  # noqa: BLE001
+                logger.exception(
+                    "WhatsApp image send failed phone=%s url=%s", key, img_url
+                )
+
         return {
             "ok": True,
             "action": action or "reply",
             "phone": key,
             "whatsapp_message_id": send_result.get("whatsapp_message_id") or "",
+            "images_sent": images_sent,
             "reason": decision.get("reason") or "",
         }
 
