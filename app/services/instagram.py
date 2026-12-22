@@ -3197,6 +3197,13 @@ def ingest_inbound(
     existing = find_by_external_id(external_id)
     if existing:
         return existing
+    # Meta webhooks one @blackcathostal reply twice (comments + mentions) with
+    # the same comment id; answering both posts two public replies.
+    if item_type in {"comment", "mention"} and meta_comment_id:
+        for prefix in ("comment", "mention"):
+            twin = find_by_external_id(f"{prefix}:{meta_comment_id}")
+            if twin:
+                return twin
     return upsert_inbox_item(
         {
             "id": str(uuid.uuid4()),
