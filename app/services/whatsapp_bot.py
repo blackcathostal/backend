@@ -81,6 +81,28 @@ def _write_json(path: Path, payload: Any) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+_COMPLAINT_PATTERNS = (
+    r"no me gust\w* (el|la) (servicio|atenci[oó]n|trato|experiencia|estad[ií]a|quedada)",
+    r"\breclam\w*|\bquej\w*|\bdenunci\w*",
+    r"mala (atenci[oó]n|experiencia|calidad)|mal servicio|me trataron (mal|p[eé]simo|horrible)",
+    r"me atendieron (mal|p[eé]simo|horrible)|p[eé]simo servicio",
+    r"(horrible|terrible|p[eé]simo) (servicio|trato|experiencia)",
+    r"\bp[eé]simo\b|\bpesimo\b",
+    r"no (recomiendo|volver[eé]|regresar[eé])",
+    r"quiero (mi plata|mi dinero|mi reembolso|un reembolso|la devoluci[oó]n|mi devoluci[oó]n)",
+    r"\breembolso\b",
+    r"hablar con (el|la|un|una) (encargado|gerente|administrador|responsable|persona|humano)",
+)
+
+
+def _looks_like_complaint(text: str) -> bool:
+    """True when the guest is complaining and a human must take over."""
+    lowered = str(text or "").lower()
+    if not lowered.strip():
+        return False
+    return any(re.search(pattern, lowered) for pattern in _COMPLAINT_PATTERNS)
+
+
 def _load_threads() -> dict[str, Any]:
     data = _read_json(THREAD_FILE, {})
     return data if isinstance(data, dict) else {}
@@ -655,6 +677,27 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
 
         action = str(decision.get("action") or "").strip().lower()
         message = str(decision.get("message") or "").strip()
+        if _looks_like_complaint(inbound):
+            # Complaints always reach a human: force escalation (handoff
+            # alert) even if the model answered as a plain reply or skipped.
+            lowered_message = message.lower()
+            if (
+                action == "skip"
+                or not message
+                or ("persona" not in lowered_message and "equipo" not in lowered_message)
+            ):
+                message = (
+                    "Lamento mucho la experiencia que tuviste. Te paso con "
+                    "una persona de nuestro equipo, que te atenderá por aquí "
+                    "para revisar lo que nos comentas."
+                )
+            action = "escalate"
+            reason_text = str(decision.get("reason") or "").strip()
+            decision["reason"] = (
+                f"{reason_text} | complaint_escalation" if reason_text else "complaint_escalation"
+            )
+            decision["image_urls"] = []
+            decision["map_image_url"] = ""
         # skip = silence. escalate often still has guest-facing text (e.g. booking
         # motor error) — always send that on WhatsApp so the chat does not freeze.
         if action == "skip" or not message:
