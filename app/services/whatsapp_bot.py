@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import time
+import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -95,6 +96,32 @@ def _load_seen() -> set[str]:
     if isinstance(data, dict):
         return {str(x) for x in (data.get("ids") or []) if str(x).strip()}
     return set()
+
+
+def _log_whatsapp_error(phone: str, inbound: str, exc: Exception) -> None:
+    db = SessionLocal()
+    try:
+        from app.models.logs import Logs
+
+        row = Logs(
+            source="whatsapp_bot",
+            level="error",
+            message=f"DeepSeek WhatsApp reply crashed ({phone}): {type(exc).__name__}: {exc}",
+            stack=traceback.format_exc()[:8000],
+            path="/api/instagram/webhook",
+            user_id=None,
+            user_email="",
+            meta_json=json.dumps(
+                {"phone": phone, "inbound": str(inbound or "")[:300]},
+                ensure_ascii=False,
+            ),
+        )
+        db.add(row)
+        db.commit()
+    except Exception:  # noqa: BLE001
+        logger.exception("Could not persist WhatsApp error to logs table")
+    finally:
+        db.close()
 
 
 def _load_handoffs() -> dict[str, dict[str, Any]]:
@@ -436,6 +463,7 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
                 )
             except Exception as exc:  # noqa: BLE001
                 logger.exception("DeepSeek WhatsApp reply crashed phone=%s", key)
+                _log_whatsapp_error(key, inbound, exc)
                 crash_detail = f"{type(exc).__name__}: {exc}"
                 lowered = inbound.lower()
                 looks_like_guest_data = bool(
