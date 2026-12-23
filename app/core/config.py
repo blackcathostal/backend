@@ -126,9 +126,8 @@ class Settings(BaseSettings):
     instagram_influencer_notify_email: str = "aaballay@blackcathostal.com"
     admin_public_url: str = "https://admin.blackcathostal.com"
     deepseek_api_key: str = ""
-    openai_api_key: str = ""
-    openai_transcription_model: str = "whisper-1"
     whatsapp_transcribe_audio: bool = True
+    whatsapp_vosk_model_path: str = ""
     deepseek_base_url: str = "https://api.deepseek.com"
     deepseek_model: str = "deepseek-v4-flash"
     deepseek_timeout_seconds: float = 45.0

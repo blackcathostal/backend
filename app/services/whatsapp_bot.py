@@ -640,12 +640,32 @@ def _iter_inbound_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
 
 
 
+def _vosk_model_dir() -> Path:
+    configured = str(getattr(settings, "whatsapp_vosk_model_path", "") or "").strip()
+    if configured:
+        return Path(configured)
+    return settings.uploads_dir / "models" / "vosk-model-small-es-0.42"
+
+
+_vosk_model_instance: Any = None
+
+
 def _audio_transcription_configured() -> bool:
     if not bool(getattr(settings, "whatsapp_transcribe_audio", True)):
         return False
-    if not str(getattr(settings, "openai_api_key", "") or "").strip():
+    if not whatsapp_cloud_ready()[0]:
         return False
-    return whatsapp_cloud_ready()[0]
+    try:
+        import importlib.util
+        import shutil
+
+        if importlib.util.find_spec("vosk") is None:
+            return False
+        if not shutil.which("ffmpeg"):
+            return False
+    except Exception:  # noqa: BLE001
+        return False
+    return _vosk_model_dir().is_dir()
 
 
 async def _download_whatsapp_media(media_id: str) -> tuple[bytes, str]:
@@ -677,52 +697,65 @@ async def _download_whatsapp_media(media_id: str) -> tuple[bytes, str]:
         return content_response.content, mime_type
 
 
-def _audio_filename(mime_type: str) -> str:
-    lowered = mime_type.lower()
-    if "mpeg" in lowered or "mp3" in lowered:
-        return "audio.mp3"
-    if "mp4" in lowered or "m4a" in lowered:
-        return "audio.m4a"
-    if "wav" in lowered or "wave" in lowered:
-        return "audio.wav"
-    if "webm" in lowered:
-        return "audio.webm"
-    return "audio.ogg"
+def _transcribe_audio_bytes_local(audio_bytes: bytes) -> str:
+    """Convert WhatsApp audio (ogg/opus) via ffmpeg and transcribe locally with Vosk."""
+    global _vosk_model_instance
+    import subprocess
+    from vosk import KaldiRecognizer, Model, SetLogLevel
+
+    SetLogLevel(-1)
+    model_dir = _vosk_model_dir()
+    if _vosk_model_instance is None:
+        _vosk_model_instance = Model(str(model_dir))
+
+    proc = subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-loglevel",
+            "error",
+            "-i",
+            "pipe:0",
+            "-ar",
+            "16000",
+            "-ac",
+            "1",
+            "-f",
+            "s16le",
+            "pipe:1",
+        ],
+        input=audio_bytes,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=30,
+        check=True,
+    )
+    pcm = proc.stdout
+    if not pcm:
+        return ""
+
+    recognizer = KaldiRecognizer(_vosk_model_instance, 16000)
+    parts: list[str] = []
+    chunk_size = 4000
+    for offset in range(0, len(pcm), chunk_size):
+        chunk = pcm[offset : offset + chunk_size]
+        if recognizer.AcceptWaveform(chunk):
+            res = json.loads(recognizer.Result())
+            piece = str(res.get("text") or "").strip()
+            if piece:
+                parts.append(piece)
+    final_res = json.loads(recognizer.FinalResult())
+    final_piece = str(final_res.get("text") or "").strip()
+    if final_piece:
+        parts.append(final_piece)
+    return " ".join(parts).strip()
 
 
 async def _transcribe_whatsapp_audio(media_id: str, mime_type: str = "") -> str:
-    audio_bytes, downloaded_mime = await _download_whatsapp_media(media_id)
-    effective_mime = (mime_type or downloaded_mime or "audio/ogg").split(";")[0].strip()
-    api_key = str(getattr(settings, "openai_api_key", "") or "").strip()
-    if not api_key:
+    audio_bytes, _ = await _download_whatsapp_media(media_id)
+    if not audio_bytes:
         return ""
-    model = (
-        str(getattr(settings, "openai_transcription_model", "") or "whisper-1").strip()
-        or "whisper-1"
-    )
-    async with httpx.AsyncClient(timeout=60.0) as client:
-        response = await client.post(
-            "https://api.openai.com/v1/audio/transcriptions",
-            headers={"Authorization": f"Bearer {api_key}"},
-            files={
-                "file": (
-                    _audio_filename(effective_mime),
-                    audio_bytes,
-                    effective_mime,
-                )
-            },
-            data={
-                "model": model,
-                "language": "es",
-                "response_format": "json",
-            },
-        )
-    if response.status_code >= 400:
-        raise RuntimeError(
-            f"Audio transcription HTTP {response.status_code}: {response.text[:300]}"
-        )
-    data = response.json()
-    return str(data.get("text") or "").strip()
+    return await asyncio.to_thread(_transcribe_audio_bytes_local, audio_bytes)
 
 
 def _update_latest_audio_turn(phone: str, transcript: str, role: str = "user") -> bool:
