@@ -1835,6 +1835,11 @@ _GUEST_DATE_INTENT_RE = re.compile(
     r")",
     re.IGNORECASE,
 )
+_PHOTO_REQUEST_RE = re.compile(
+    r"\bfot(?:o|os|ito|itos|ograf[ií]as?)\b|\bim[aá]gen(?:es)?\b|"
+    r"\bphotos?\b|\bpictures?\b|\bpics?\b",
+    re.IGNORECASE,
+)
 _CANCEL_INTENT_RE = re.compile(
     r"(?:"
     r"cancel[aáe]?r?(?:la|lo|las|los)?"
@@ -1898,6 +1903,7 @@ async def _run_reply_loop(
     last_fns_availability: dict[str, Any] | None = None
     fns_tool_failed = False
     availability_nudge_sent = False
+    photo_nudge_sent = False
     wa_booking_progress_sent = False
     json_retry_used = False
 
@@ -2079,9 +2085,33 @@ async def _run_reply_loop(
                     if latest_guest.strip():
                         break
             cancel_intent = bool(_CANCEL_INTENT_RE.search(latest_guest or guest_blob))
+            photo_intent = bool(_PHOTO_REQUEST_RE.search(latest_guest or ""))
+            if (
+                photo_intent
+                and action == "reply"
+                and not room_photo_urls
+                and not photo_nudge_sent
+            ):
+                # Photo asks must send photos, never be diverted into a
+                # date/availability question (e.g. "foto de la compartida").
+                photo_nudge_sent = True
+                messages.append({"role": "assistant", "content": content})
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            "STOP: el huésped pidió FOTOS. Llama get_room_photos ahora "
+                            "con el tipo de habitación que pidió (si no lo dijo, usa la "
+                            "última habitación mencionada en la conversación). "
+                            "NO pidas fechas ni consultes disponibilidad. "
+                            "Responde corto, por ejemplo «Aquí tienes las fotos de la compartida:»."
+                        ),
+                    }
+                )
+                continue
             guest_wants_dates = bool(
                 _GUEST_DATE_INTENT_RE.search(latest_guest or "")
-            ) and not cancel_intent
+            ) and not cancel_intent and not photo_intent
             claims_availability = bool(
                 _AVAILABILITY_CLAIM_RE.search(reply_message or "")
             )
@@ -2117,6 +2147,7 @@ async def _run_reply_loop(
                 enforce_fns_availability
                 and action == "reply"
                 and not cancel_intent
+                and not photo_intent
                 and (claims_availability or guest_wants_dates)
             ):
                 today = datetime.now(SANTIAGO).date().isoformat()
