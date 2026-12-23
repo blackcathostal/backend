@@ -262,6 +262,12 @@ def list_threads(days: int = 10) -> list[dict[str, Any]]:
                     t.get("sender")
                     or ("guest" if str(t.get("role") or "") == "user" else "bot")
                 ),
+                "created_at": str(t.get("created_at") or ""),
+                "image_urls": [
+                    str(u).strip()
+                    for u in (t.get("image_urls") or [])
+                    if str(u).strip()
+                ],
             }
             for t in (entry.get("turns") or [])
             if isinstance(t, dict) and str(t.get("content") or "").strip()
@@ -338,7 +344,8 @@ def append_thread_turn(
     role: str,
     content: str,
     sender: str = "",
-) -> list[dict[str, str]]:
+    image_urls: list[str] | None = None,
+) -> list[dict[str, Any]]:
     key = normalize_wa_phone(phone)
     text = str(content or "").strip()
     if not key or not text or role not in {"user", "assistant"}:
@@ -349,9 +356,22 @@ def append_thread_turn(
     store = _load_threads()
     row = dict(store.get(key)) if isinstance(store.get(key), dict) else {}
     turns = list(row.get("turns") or [])
-    turns.append({"role": role, "content": text[:2000], "sender": resolved_sender})
-    turns = turns[-MAX_THREAD_TURNS:]
     now = _now_iso()
+    turn_entry: dict[str, Any] = {
+        "role": role,
+        "content": text[:2000],
+        "sender": resolved_sender,
+        "created_at": now,
+    }
+    clean_images = [
+        str(u).strip()
+        for u in (image_urls or [])
+        if str(u).strip().startswith(("http://", "https://"))
+    ][:6]
+    if clean_images:
+        turn_entry["image_urls"] = clean_images
+    turns.append(turn_entry)
+    turns = turns[-MAX_THREAD_TURNS:]
     row["turns"] = turns
     row["updated_at"] = now
     if resolved_sender == "human":
@@ -843,14 +863,6 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
                 }
 
         send_result = await send_whatsapp_text(to_phone=key, body=message)
-        append_thread_turn(key, "assistant", message, sender="bot")
-        if action == "escalate":
-            record_handoff(
-                phone=key,
-                guest_message=inbound,
-                bot_message=message,
-                reason=str(decision.get("reason") or "human_handoff"),
-            )
 
         images_to_send: list[str] = []
         for raw_url in decision.get("image_urls") or []:
@@ -861,15 +873,32 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
         if map_url and map_url not in images_to_send:
             images_to_send.append(map_url)
 
-        images_sent = 0
+        sent_image_urls: list[str] = []
         for img_url in images_to_send[:6]:
             try:
                 await send_whatsapp_image(to_phone=key, image_url=img_url)
-                images_sent += 1
+                sent_image_urls.append(img_url)
             except Exception:  # noqa: BLE001
                 logger.exception(
                     "WhatsApp image send failed phone=%s url=%s", key, img_url
                 )
+
+        append_thread_turn(
+            key,
+            "assistant",
+            message,
+            sender="bot",
+            image_urls=sent_image_urls,
+        )
+        if action == "escalate":
+            record_handoff(
+                phone=key,
+                guest_message=inbound,
+                bot_message=message,
+                reason=str(decision.get("reason") or "human_handoff"),
+            )
+
+        images_sent = len(sent_image_urls)
 
         return {
             "ok": True,
