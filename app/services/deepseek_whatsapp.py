@@ -67,13 +67,17 @@ _RESERVATION_RE = re.compile(
     r")",
     re.IGNORECASE,
 )
-_GREETING_ONLY_RE = re.compile(
-    r"^\s*(?:[¡!]?\s*)?(?:"
-    r"hola+|holi+|hello+|hi+|hey+|buenas|"
-    r"buenos\s+d[ií]as|buen\s+d[ií]a|buenas\s+tardes|buenas\s+noches|"
+_GREETING_TOKEN = (
+    r"(?:hola+|holi+|hello+|hi+|hey+|"
+    r"buenos\s+d[ií]as|buen\s+d[ií]a|buenas\s+tardes|buenas\s+noches|buenas|"
     r"good\s+morning|good\s+afternoon|good\s+evening|"
-    r"bom\s+dia|boa\s+tarde|boa\s+noite|ol[aá]+"
-    r")(?:\s*[,!.…?]*)?(?:\s+(?:👋|🙂|😊|✨))?\s*$",
+    r"bom\s+dia|boa\s+tarde|boa\s+noite|ol[aá]+)"
+)
+# One or several greetings in a row: «Hola», «Hola buenos días», «Hola, buenas tardes!».
+_GREETING_ONLY_RE = re.compile(
+    rf"^\s*(?:[¡!]?\s*)?{_GREETING_TOKEN}"
+    rf"(?:[\s,!.…?¡]+{_GREETING_TOKEN})*"
+    r"(?:\s*[,!.…?]*)?(?:\s+(?:👋|🙂|😊|✨))?\s*$",
     re.IGNORECASE,
 )
 # Chilean guests often write «hola valor» / «valor?» meaning prices — never treat as hello-only.
