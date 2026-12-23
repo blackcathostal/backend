@@ -118,6 +118,8 @@ class Settings(BaseSettings):
     # Inbound WhatsApp bot (webhook → DeepSeek). Comma-separated E.164 phones, digits ok.
     whatsapp_auto_reply_enabled: bool = True
     whatsapp_bot_allowlist: str = "56976357193,56940906403"
+    # Hours CatBot stays silent on a chat after a human replied (admin or phone app).
+    whatsapp_human_takeover_hours: int = 12
     instagram_auto_reply_enabled: bool = True
     # Hold bot replies when a DM guest exceeds this follower count; email staff.
     instagram_influencer_min_followers: int = 20000

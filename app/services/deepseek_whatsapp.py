@@ -287,6 +287,8 @@ Datos (OBLIGATORIO):
   «diciembre» / «1 al 3» sin año, o «este año», NO uses un año pasado. Hoy manda.
 - Tarifas / lista de precios (solo si preguntan valores generales sin fechas concretas): responde exactamente con «¡Estamos en una promoción temporal! Desde habitaciones compartidas (camarotes o literas) a $19.990 por cama; habitación single Queen y King estándar a $54.990; y habitaciones triples (camas individuales) a $69.990. Todos los valores incluyen IVA.» (si además dieron fechas concretas, consulta search_room_availability).
 - Pago/factura/reclamo o queja (cualquier reclamo, mala experiencia, «no me gustó el servicio», mala atención) → escalate SIEMPRE, con mensaje breve y profesional avisando que una persona del equipo le atenderá por aquí. NUNCA digas «paso tu reclamo a recepción». Spam/vacío → escalate.
+- Si el huésped dice que ya no necesita algo («ya no la necesito», «no», «olvídalo»), responde solo un cierre breve y amable. NO llames herramientas, NO busques reservas y NO repitas ofertas ni derivaciones anteriores.
+- Responde SIEMPRE al último mensaje del huésped; un saludo («Hola») se contesta como saludo, sin repetir derivaciones o cotizaciones previas.
 - Sugerencia o comentario formal («puedo colocar una sugerencia», pedir un canal más formal) → responde SIEMPRE que la envíe a reservas@blackcathostal.com para que quede registrada formalmente. NUNCA digas «escríbela aquí y la registro».
 
 Alcance:
@@ -1441,6 +1443,35 @@ _VOLUME_EVENT_PATTERNS = (
 )
 
 
+_BOOKING_GUEST_INPUT_ERRORS = frozenset(
+    {
+        "missing_identity",
+        "passport_needs_full_name",
+        "identity_not_confirmed",
+        "missing_guest_contact_details",
+        "missing_shared_dorm_preference",
+        "already_has_active_booking",
+        "no_active_booking",
+        "old_booking_not_found",
+        "multiple_active_bookings",
+        "missing_old_booking_id",
+        "room_code_not_in_availability",
+        "no_availability_new_dates",
+    }
+)
+
+
+def _is_booking_system_failure(result: dict[str, Any]) -> bool:
+    """True only when the booking system itself failed (not missing guest data)."""
+    if result.get("timeout"):
+        return True
+    if result.get("ok") is not False:
+        return False
+    if any(str(key).startswith("needs_") and result.get(key) for key in result):
+        return False
+    return str(result.get("error") or "").strip() not in _BOOKING_GUEST_INPUT_ERRORS
+
+
 def _looks_like_volume_quote_or_event(text: str) -> bool:
     sample = f" {(text or '').lower()} "
     for pattern in _VOLUME_EVENT_PATTERNS:
@@ -1944,10 +1975,7 @@ async def _run_reply_loop(
                         "cancel_room_booking",
                         "check_guest_bookings",
                     } and isinstance(result, dict):
-                        if result.get("ok") is False or result.get("timeout"):
-                            fns_tool_failed = True
-                        else:
-                            fns_tool_failed = False
+                        fns_tool_failed = _is_booking_system_failure(result)
                     if (
                         name == "search_room_availability"
                         and isinstance(result, dict)
@@ -2296,11 +2324,9 @@ async def generate_instagram_reply(
     if is_public and looks_like_hotel_inquiry(inbound_text):
         return _public_dm_invite_reply(inbound_text)
     if str(channel or "").strip().lower() in {"whatsapp", "wa"} and not is_public:
-        volume_blob = " ".join(
-            [str(turn.get("content") or "") for turn in prior[-4:] if turn.get("role") == "user"]
-            + [inbound_text or ""]
-        )
-        if _looks_like_volume_quote_or_event(volume_blob):
+        # Only the latest guest message: older turns already escalated once and
+        # must not re-trigger the quote handoff on a plain "Hola".
+        if _looks_like_volume_quote_or_event(inbound_text or ""):
             return _volume_quote_event_reply(
                 inbound_text=inbound_text,
                 is_follow_up=is_follow_up,

@@ -84,6 +84,15 @@ async def reply_whatsapp_thread(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+@router.post("/threads/{phone}/resume-bot")
+def resume_whatsapp_bot(
+    phone: str,
+    _: Users = Depends(get_current_user),
+) -> dict[str, Any]:
+    resumed = whatsapp_bot.resume_bot(phone)
+    return {"ok": True, "resumed": resumed}
+
+
 @router.delete("/threads/{phone}")
 def delete_whatsapp_thread(
     phone: str,

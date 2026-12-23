@@ -274,6 +274,8 @@ def list_threads(days: int = 10) -> list[dict[str, Any]]:
                 "turn_count": len(turns),
                 "last_message": last_message,
                 "updated_at": updated_at,
+                "bot_paused": _takeover_active(entry),
+                "human_takeover_at": str(entry.get("human_takeover_at") or ""),
             }
         )
     items.sort(key=lambda row: row.get("updated_at") or "", reverse=True)
@@ -345,13 +347,60 @@ def append_thread_turn(
         "guest" if role == "user" else "bot"
     )
     store = _load_threads()
-    row = store.get(key) if isinstance(store.get(key), dict) else {}
+    row = dict(store.get(key)) if isinstance(store.get(key), dict) else {}
     turns = list(row.get("turns") or [])
     turns.append({"role": role, "content": text[:2000], "sender": resolved_sender})
     turns = turns[-MAX_THREAD_TURNS:]
-    store[key] = {"turns": turns, "updated_at": _now_iso()}
+    now = _now_iso()
+    row["turns"] = turns
+    row["updated_at"] = now
+    if resolved_sender == "human":
+        row["human_takeover_at"] = now
+    store[key] = row
     _save_threads(store)
     return turns
+
+
+def _human_takeover_hours() -> int:
+    try:
+        return max(0, int(getattr(settings, "whatsapp_human_takeover_hours", 12) or 0))
+    except (TypeError, ValueError):
+        return 12
+
+
+def _takeover_active(row: dict[str, Any]) -> bool:
+    started = str(row.get("human_takeover_at") or "").strip()
+    hours = _human_takeover_hours()
+    if not started or hours <= 0:
+        return False
+    try:
+        started_at = datetime.fromisoformat(started)
+    except ValueError:
+        return False
+    if started_at.tzinfo is None:
+        started_at = started_at.replace(tzinfo=timezone.utc)
+    elapsed = (datetime.now(timezone.utc) - started_at).total_seconds()
+    return elapsed < hours * 3600
+
+
+def human_takeover_active(phone: str) -> bool:
+    """True while a human from the team is handling this chat (CatBot stays silent)."""
+    key = normalize_wa_phone(phone)
+    row = _load_threads().get(key)
+    return isinstance(row, dict) and _takeover_active(row)
+
+
+def resume_bot(phone: str) -> bool:
+    """Let CatBot answer this chat again before the takeover window expires."""
+    key = normalize_wa_phone(phone)
+    store = _load_threads()
+    row = store.get(key)
+    if not isinstance(row, dict) or not row.get("human_takeover_at"):
+        return False
+    row.pop("human_takeover_at", None)
+    store[key] = row
+    _save_threads(store)
+    return True
 
 
 def thread_history(phone: str) -> list[dict[str, str]]:
@@ -495,10 +544,30 @@ def _iter_inbound_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
 
     for entry in payload.get("entry") or []:
         for change in entry.get("changes") or []:
-            if str(change.get("field") or "") != "messages":
-                continue
+            field = str(change.get("field") or "")
             value = change.get("value") or {}
             if not isinstance(value, dict):
+                continue
+            if field == "smb_message_echoes":
+                # Messages a team member sent from the WhatsApp Business app.
+                for echo in value.get("message_echoes") or []:
+                    if not isinstance(echo, dict):
+                        continue
+                    phone = normalize_wa_phone(str(echo.get("to") or ""))
+                    text = _extract_inbound_text(echo)
+                    mid = str(echo.get("id") or "").strip()
+                    if phone and text and mid:
+                        rows.append(
+                            {
+                                "phone": phone,
+                                "text": text,
+                                "message_id": mid,
+                                "media_only": text.startswith("["),
+                                "human_echo": True,
+                            }
+                        )
+                continue
+            if field != "messages":
                 continue
             for message in value.get("messages") or []:
                 if not isinstance(message, dict):
@@ -546,7 +615,14 @@ async def process_whatsapp_webhook(payload: dict[str, Any]) -> list[dict[str, An
             results.append({"phone": phone, "skipped": "duplicate", "message_id": mid})
             continue
         _mark_seen(mid)
+        if row.get("human_echo"):
+            append_thread_turn(phone, "assistant", row["text"], sender="human")
+            results.append({"phone": phone, "saved": True, "human_echo": True, "message_id": mid})
+            continue
         append_thread_turn(phone, "user", row["text"])
+        if human_takeover_active(phone):
+            results.append({"phone": phone, "saved": True, "skipped": "human_takeover", "message_id": mid})
+            continue
         if row.get("media_only"):
             results.append({"phone": phone, "saved": True, "skipped": "media_only", "message_id": mid})
             continue
@@ -612,6 +688,8 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
         return {"ok": False, "reason": "invalid_phone"}
     if not phone_allowed(key):
         return {"ok": False, "reason": "not_allowlisted"}
+    if human_takeover_active(key):
+        return {"ok": False, "reason": "human_takeover"}
     lock = _peer_locks.setdefault(key, asyncio.Lock())
     async with lock:
         history = thread_history(key)
