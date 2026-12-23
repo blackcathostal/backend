@@ -34,8 +34,10 @@ _BOOKING_TOOL_NAMES = {
     "cancel_room_booking",
     "change_room_booking",
 }
-async def _notify_whatsapp_booking_progress() -> bool:
-    """Send a short in-progress WhatsApp note before create/change tools run.
+async def _notify_whatsapp_booking_progress(
+    tool_name: str = "create_room_booking",
+) -> bool:
+    """Send a short professional WhatsApp note before create/change/cancel tools run.
 
     Returns True if a message was sent (caller should avoid duplicates in the same loop).
     """
@@ -45,16 +47,26 @@ async def _notify_whatsapp_booking_progress() -> bool:
     phone = str(get_reply_username() or "").strip()
     if not phone:
         return False
+    messages_by_tool = {
+        "create_room_booking": (
+            "Con gusto, estoy registrando tu reserva en el sistema. "
+            "Dame un momento y te confirmo los detalles."
+        ),
+        "change_room_booking": (
+            "Perfecto, estoy procesando la actualización de tu reserva en el sistema. "
+            "Dame un momento y te confirmo los nuevos detalles."
+        ),
+        "cancel_room_booking": (
+            "Entendido, estoy gestionando la cancelación de tu reserva en el sistema. "
+            "Dame un momento y te confirmo apenas quede lista."
+        ),
+    }
+    body = messages_by_tool.get(tool_name) or messages_by_tool["create_room_booking"]
     try:
-        from app.services.whatsapp_bot import send_whatsapp_text
+        from app.services.whatsapp_bot import append_thread_turn, send_whatsapp_text
 
-        await send_whatsapp_text(
-            to_phone=phone,
-            body=(
-                "Estoy creando tu reserva… "
-                "Dame un momento mientras la registro en el sistema."
-            ),
-        )
+        await send_whatsapp_text(to_phone=phone, body=body)
+        append_thread_turn(phone, "assistant", body, sender="bot")
         return True
     except Exception:
         # Never block booking if the interim ping fails.
@@ -1951,10 +1963,15 @@ async def _run_reply_loop(
                     args = _parse_tool_args(fn.get("arguments"))
                     if (
                         not wa_booking_progress_sent
-                        and name in {"create_room_booking", "change_room_booking"}
+                        and name
+                        in {
+                            "create_room_booking",
+                            "change_room_booking",
+                            "cancel_room_booking",
+                        }
                     ):
                         wa_booking_progress_sent = (
-                            await _notify_whatsapp_booking_progress()
+                            await _notify_whatsapp_booking_progress(name)
                         )
                     tool_timeout = (
                         BOOKING_TOOL_TIMEOUT_SECONDS
