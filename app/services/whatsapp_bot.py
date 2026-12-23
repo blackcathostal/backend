@@ -948,7 +948,10 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
             if turn.get("role") == "user":
                 inbound = turn.get("content") or ""
                 break
-        if not inbound.strip():
+        # Transcribed voice notes are stored as "[Audio] <text>"; the reply rules
+        # (greeting, complaints, photos…) must see only the spoken text.
+        inbound = re.sub(r"^\[Audio\]\s*", "", inbound.strip())
+        if not inbound.strip() or inbound.strip() == "[Audio]":
             return {"ok": False, "reason": "empty_inbound"}
 
         db = SessionLocal()
