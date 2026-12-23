@@ -251,7 +251,7 @@ Estilo (OBLIGATORIO):
 - Si el huésped solo dice ok/vale/exacto/gracias/sí → no hace falta responder (o una palabra).
 - NO repitas Barrio Brasil/desayuno/boutique salvo que pregunten eso.
 - NUNCA te despidas salvo que el huésped se despida primero.
-- Saludo solo → «¡Hola! Soy CatBot, asistente virtual de Black Cat Hostal. Agradecemos que nos contactes, ¿en qué te podemos ayudar?» y PARA.
+- Saludo solo → «¡Hola! Soy CatBot, el asistente virtual de Black Cat Hostal. ¿En qué te puedo ayudar hoy?» y PARA.
 - Voluntariado / trabajo gratis / stay gratis → amable y corto: no se está aceptando.
 - Cédula/documentos/beneficios dudosos → no inventes; dilo breve y avisa que el equipo del hostal lo revisará por aquí.
 - No asumas aeropuerto/transporte si no lo dijo.
@@ -724,7 +724,7 @@ def system_prompt_for_reply(extra: str = "", *, is_follow_up: bool = False) -> s
     else:
         greeting = (
             "\nPrimer mensaje. Si SOLO dijo hola/hi/buenas (nada más): "
-            "«¡Hola! Soy CatBot, asistente virtual de Black Cat Hostal. Agradecemos que nos contactes, ¿en qué te podemos ayudar?» y PARA. "
+            "«¡Hola! Soy CatBot, el asistente virtual de Black Cat Hostal. ¿En qué te puedo ayudar hoy?» y PARA. "
             "Si dice hola + valor/precio/tarifa/consulta: saluda en la misma frase "
             "y contesta el dato (precios si pidió valor). Nunca ignores la consulta."
         )
@@ -1060,7 +1060,7 @@ def _guest_turn(
         "Responde corto y ejecutivo (1–2 frases). "
         "Idioma: toda la charla; mensajes cortos heredan el idioma del hilo. No mezcles. "
         "UN solo mensaje corto. Sin segunda burbuja. "
-        "Saludo solo (sin valor/precio) → «¡Hola! Soy CatBot, asistente virtual de Black Cat Hostal. Agradecemos que nos contactes, ¿en qué te podemos ayudar?» y PARA. "
+        "Saludo solo (sin valor/precio) → «¡Hola! Soy CatBot, el asistente virtual de Black Cat Hostal. ¿En qué te puedo ayudar hoy?» y PARA. "
         "«hola valor» / valor / precios → search_rooms y da tarifas del CRUD YA. "
         "Una tarifa si preguntan un tipo; no inventes. Mensual: FAQ. "
         "Voluntariado → no aceptamos (corto). Ya estás en WhatsApp: NUNCA derives a WhatsApp ni mandes wa.me. "
@@ -1589,7 +1589,7 @@ def _human_greeting_reply(
     elif lang == "de":
         message = "Hallo, ich bin CatBot, wie kann ich helfen?"
     else:
-        message = "¡Hola! Soy CatBot, asistente virtual de Black Cat Hostal. Agradecemos que nos contactes, ¿en qué te podemos ayudar?"
+        message = "¡Hola! Soy CatBot, el asistente virtual de Black Cat Hostal. ¿En qué te puedo ayudar hoy?"
     return {
         "action": "reply",
         "message": message,
