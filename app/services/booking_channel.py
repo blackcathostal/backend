@@ -483,7 +483,7 @@ async def create_booking(
     if not str(amount_after_tax).strip():
         raise BookingChannelError("Falta amount_after_tax")
 
-    return await asyncio.to_thread(
+    result = await asyncio.to_thread(
         send_booking_request_email,
         start_date=start,
         end_date=end,
@@ -505,6 +505,38 @@ async def create_booking(
         external_id=external_id,
         channel=get_reply_channel(),
     )
+    _record_booking_alert(
+        kind="booking_created",
+        phone=guest_phone,
+        summary=(
+            f"Nueva reserva [{result.get('booking_id') or external_id}] · "
+            f"{first} {last} · {format_guest_date(start)} al {format_guest_date(end)} · "
+            f"{amount_after_tax} {currency}"
+        ).strip(),
+        reason="Nueva reserva enviada al correo",
+    )
+    return result
+
+
+def _record_booking_alert(
+    *,
+    kind: str,
+    phone: str,
+    summary: str,
+    reason: str,
+) -> None:
+    try:
+        from app.services.whatsapp_bot import record_handoff
+
+        record_handoff(
+            phone=str(phone or ""),
+            guest_message=summary,
+            bot_message=reason,
+            reason=reason,
+            kind=kind,
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("Could not record admin booking alert kind=%s", kind)
 
 
 def _bookings_path() -> Path:
@@ -1065,6 +1097,19 @@ async def cancel_booking(*, booking_id: str) -> dict[str, Any]:
     )
     _mark_local_booking_cancelled(bid)
     logger.info("Booking cancellation email sent booking_id=%s", bid)
+    _record_booking_alert(
+        kind="booking_cancelled",
+        phone=phone,
+        summary=(
+            f"Eliminación de reserva [{bid}] · {first} {last}"
+            + (
+                f" · {format_guest_date(start)} al {format_guest_date(end)}"
+                if start and end
+                else ""
+            )
+        ).strip(),
+        reason="Eliminación de reserva enviada al correo",
+    )
     return result
 
 
@@ -1126,5 +1171,16 @@ async def update_booking(
         "Booking update email sent old_booking_id=%s new_booking_id=%s",
         old_booking_id,
         result.get("booking_id"),
+    )
+    _record_booking_alert(
+        kind="booking_updated",
+        phone=guest_phone,
+        summary=(
+            f"Modificación de reserva [{old_booking_id} → {result.get('booking_id') or ''}] · "
+            f"{guest_first_name} {guest_last_name} · "
+            f"{format_guest_date(start_date)} al {format_guest_date(end_date)} · "
+            f"{amount_after_tax} {currency}"
+        ).strip(),
+        reason="Modificación de reserva enviada al correo",
     )
     return result

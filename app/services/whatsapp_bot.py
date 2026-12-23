@@ -177,14 +177,17 @@ def record_handoff(
     guest_message: str,
     bot_message: str,
     reason: str = "",
+    kind: str = "handoff",
 ) -> dict[str, Any]:
     key = normalize_wa_phone(phone)
-    if not key:
+    alert_kind = str(kind or "handoff").strip() or "handoff"
+    if not key and alert_kind == "handoff":
         return {}
     alerts = _load_handoffs()
     alert_id = uuid.uuid4().hex
     entry = {
         "id": alert_id,
+        "kind": alert_kind,
         "phone": key,
         "guest_message": str(guest_message or "").strip()[:500],
         "bot_message": str(bot_message or "").strip()[:500],
@@ -208,6 +211,7 @@ def list_pending_handoffs() -> list[dict[str, Any]]:
         item = dict(row)
         # Legacy alerts were keyed by phone and have no id yet.
         item.setdefault("id", str(alert_key))
+        item.setdefault("kind", "handoff")
         pending.append(item)
     pending.sort(key=lambda row: str(row.get("created_at") or ""), reverse=True)
     return pending
