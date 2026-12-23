@@ -35,6 +35,7 @@ _debounce_tasks: dict[str, asyncio.Task[Any]] = {}
 _debounce_deadline: dict[str, float] = {}
 _debounce_lock = asyncio.Lock()
 _peer_locks: dict[str, asyncio.Lock] = {}
+_audio_tasks: set[asyncio.Task[Any]] = set()
 
 
 def _now_iso() -> str:
@@ -524,6 +525,22 @@ async def send_whatsapp_image(
     return {"ok": True, "whatsapp_message_id": message_id, "raw": data}
 
 
+def _is_audio_message(message: dict[str, Any]) -> bool:
+    return str(message.get("type") or "").strip().lower() == "audio"
+
+
+def _message_media_id(message: dict[str, Any]) -> str:
+    msg_type = str(message.get("type") or "").strip().lower()
+    media = message.get(msg_type) or {}
+    return str(media.get("id") or "").strip() if isinstance(media, dict) else ""
+
+
+def _message_mime_type(message: dict[str, Any]) -> str:
+    msg_type = str(message.get("type") or "").strip().lower()
+    media = message.get(msg_type) or {}
+    return str(media.get("mime_type") or "").strip() if isinstance(media, dict) else ""
+
+
 def _extract_inbound_text(message: dict[str, Any]) -> str:
     msg_type = str(message.get("type") or "").strip().lower()
     if msg_type == "text":
@@ -587,6 +604,9 @@ def _iter_inbound_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
                                 "text": text,
                                 "message_id": mid,
                                 "media_only": text.startswith("["),
+                                "is_audio": _is_audio_message(echo),
+                                "media_id": _message_media_id(echo),
+                                "mime_type": _message_mime_type(echo),
                                 "human_echo": True,
                             }
                         )
@@ -611,9 +631,176 @@ def _iter_inbound_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
                             "text": text,
                             "message_id": mid,
                             "media_only": text.startswith("["),
+                            "is_audio": _is_audio_message(message),
+                            "media_id": _message_media_id(message),
+                            "mime_type": _message_mime_type(message),
                         }
                     )
     return rows
+
+
+
+def _audio_transcription_configured() -> bool:
+    if not bool(getattr(settings, "whatsapp_transcribe_audio", True)):
+        return False
+    if not str(getattr(settings, "openai_api_key", "") or "").strip():
+        return False
+    return whatsapp_cloud_ready()[0]
+
+
+async def _download_whatsapp_media(media_id: str) -> tuple[bytes, str]:
+    ready, detail = whatsapp_cloud_ready()
+    if not ready:
+        raise RuntimeError(detail or "WhatsApp Cloud API no configurada")
+    token = settings.whatsapp_cloud_access_token.strip()
+    version = (settings.graph_api_version or "v21.0").strip()
+    headers = {"Authorization": f"Bearer {token}"}
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        meta_response = await client.get(
+            f"https://graph.facebook.com/{version}/{media_id}",
+            headers=headers,
+        )
+        if meta_response.status_code >= 400:
+            raise RuntimeError(
+                f"WhatsApp media HTTP {meta_response.status_code}: {meta_response.text[:300]}"
+            )
+        meta = meta_response.json()
+        url = str(meta.get("url") or "").strip()
+        mime_type = str(meta.get("mime_type") or "").strip()
+        if not url:
+            raise RuntimeError("WhatsApp media sin URL")
+        content_response = await client.get(url, headers=headers)
+        if content_response.status_code >= 400:
+            raise RuntimeError(
+                f"WhatsApp media download HTTP {content_response.status_code}"
+            )
+        return content_response.content, mime_type
+
+
+def _audio_filename(mime_type: str) -> str:
+    lowered = mime_type.lower()
+    if "mpeg" in lowered or "mp3" in lowered:
+        return "audio.mp3"
+    if "mp4" in lowered or "m4a" in lowered:
+        return "audio.m4a"
+    if "wav" in lowered or "wave" in lowered:
+        return "audio.wav"
+    if "webm" in lowered:
+        return "audio.webm"
+    return "audio.ogg"
+
+
+async def _transcribe_whatsapp_audio(media_id: str, mime_type: str = "") -> str:
+    audio_bytes, downloaded_mime = await _download_whatsapp_media(media_id)
+    effective_mime = (mime_type or downloaded_mime or "audio/ogg").split(";")[0].strip()
+    api_key = str(getattr(settings, "openai_api_key", "") or "").strip()
+    if not api_key:
+        return ""
+    model = (
+        str(getattr(settings, "openai_transcription_model", "") or "whisper-1").strip()
+        or "whisper-1"
+    )
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        response = await client.post(
+            "https://api.openai.com/v1/audio/transcriptions",
+            headers={"Authorization": f"Bearer {api_key}"},
+            files={
+                "file": (
+                    _audio_filename(effective_mime),
+                    audio_bytes,
+                    effective_mime,
+                )
+            },
+            data={
+                "model": model,
+                "language": "es",
+                "response_format": "json",
+            },
+        )
+    if response.status_code >= 400:
+        raise RuntimeError(
+            f"Audio transcription HTTP {response.status_code}: {response.text[:300]}"
+        )
+    data = response.json()
+    return str(data.get("text") or "").strip()
+
+
+def _update_latest_audio_turn(phone: str, transcript: str, role: str = "user") -> bool:
+    key = normalize_wa_phone(phone)
+    clean = str(transcript or "").strip()
+    if not key or not clean:
+        return False
+    store = _load_threads()
+    row = store.get(key)
+    if not isinstance(row, dict):
+        return False
+    turns = list(row.get("turns") or [])
+    for turn in reversed(turns):
+        if (
+            isinstance(turn, dict)
+            and turn.get("role") == role
+            and str(turn.get("content") or "").strip() == "[Audio]"
+        ):
+            turn["content"] = f"[Audio] {clean[:1800]}"
+            row["turns"] = turns
+            row["updated_at"] = _now_iso()
+            store[key] = row
+            _save_threads(store)
+            return True
+    return False
+
+
+async def _transcribe_audio_in_background(
+    *,
+    phone: str,
+    media_id: str,
+    mime_type: str = "",
+    role: str = "user",
+) -> None:
+    try:
+        transcript = await _transcribe_whatsapp_audio(media_id, mime_type)
+        if not transcript:
+            return
+        if not _update_latest_audio_turn(phone, transcript, role=role):
+            return
+        logger.info("WhatsApp audio transcribed phone=%s chars=%s", phone, len(transcript))
+        if role != "user":
+            return
+        if human_takeover_active(phone):
+            return
+        if (
+            auto_reply_enabled()
+            and whatsapp_cloud_ready()[0]
+            and deepseek_configured()
+            and phone_allowed(phone)
+        ):
+            await schedule_auto_reply(phone)
+    except Exception:  # noqa: BLE001
+        logger.exception("WhatsApp audio transcription failed phone=%s", phone)
+
+
+def _maybe_schedule_audio_transcription(
+    *,
+    row: dict[str, Any],
+    phone: str,
+    role: str,
+) -> bool:
+    media_id = str(row.get("media_id") or "").strip()
+    if not row.get("is_audio") or not media_id:
+        return False
+    if not _audio_transcription_configured():
+        return False
+    task = asyncio.create_task(
+        _transcribe_audio_in_background(
+            phone=phone,
+            media_id=media_id,
+            mime_type=str(row.get("mime_type") or ""),
+            role=role,
+        )
+    )
+    _audio_tasks.add(task)
+    task.add_done_callback(_audio_tasks.discard)
+    return True
 
 
 async def process_whatsapp_webhook(payload: dict[str, Any]) -> list[dict[str, Any]]:
@@ -641,9 +828,15 @@ async def process_whatsapp_webhook(payload: dict[str, Any]) -> list[dict[str, An
         _mark_seen(mid)
         if row.get("human_echo"):
             append_thread_turn(phone, "assistant", row["text"], sender="human")
-            results.append({"phone": phone, "saved": True, "human_echo": True, "message_id": mid})
+            echo_result = {"phone": phone, "saved": True, "human_echo": True, "message_id": mid}
+            if _maybe_schedule_audio_transcription(row=row, phone=phone, role="assistant"):
+                echo_result["transcribing"] = True
+            results.append(echo_result)
             continue
         append_thread_turn(phone, "user", row["text"])
+        if _maybe_schedule_audio_transcription(row=row, phone=phone, role="user"):
+            results.append({"phone": phone, "saved": True, "transcribing": True, "message_id": mid})
+            continue
         if human_takeover_active(phone):
             results.append({"phone": phone, "saved": True, "skipped": "human_takeover", "message_id": mid})
             continue
