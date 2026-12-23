@@ -119,6 +119,44 @@ def _looks_like_suggestion_request(text: str) -> bool:
     return any(re.search(pattern, lowered) for pattern in _SUGGESTION_PATTERNS)
 
 
+_SPOKEN_NUMBER_WORDS = frozenset(
+    {
+        "cero", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete",
+        "ocho", "nueve", "diez", "once", "doce", "trece", "catorce", "quince",
+        "veinte", "veintiuno", "veintidos", "veintitres", "veinticuatro",
+        "veinticinco", "veintisiete", "treinta", "cuarenta", "cincuenta",
+        "sesenta", "setenta", "ochenta", "noventa", "cien", "ciento", "mil",
+    }
+)
+
+_AUDIO_PERSONAL_DATA_PATTERNS = (
+    r"\b(rut|pasaporte|correo|e-?mail|arroba)\b",
+    r"@",
+    r"\b(hotmail|gmail|outlook|yahoo)\b",
+    r"\b(tel[eé]fono|celular|m[oó]vil)\b",
+    r"gui[oó]n\s+bajo",
+    r"\d{7,}",
+)
+
+
+def _looks_like_audio_personal_data_dictation(text: str) -> bool:
+    """True when a transcribed voice note dictates identity/contact data.
+
+    The local Vosk transcription routinely garbles dictated RUTs, emails and
+    phone numbers (invented names, truncated documents), so such data must
+    never be used to create a booking; the guest is asked to send it as text.
+    Short spoken dates ("cuatro de enero") stay below the threshold.
+    """
+    lowered = str(text or "").lower()
+    if not lowered.strip():
+        return False
+    if any(re.search(pattern, lowered) for pattern in _AUDIO_PERSONAL_DATA_PATTERNS):
+        return True
+    tokens = re.findall(r"[a-záéíóúñ]+", lowered)
+    spoken_numbers = sum(1 for token in tokens if token in _SPOKEN_NUMBER_WORDS)
+    return spoken_numbers >= 4
+
+
 def _load_threads() -> dict[str, Any]:
     data = _read_json(THREAD_FILE, {})
     return data if isinstance(data, dict) else {}
@@ -950,21 +988,41 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
                 break
         # Transcribed voice notes are stored as "[Audio] <text>"; the reply rules
         # (greeting, complaints, photos…) must see only the spoken text.
-        inbound = re.sub(r"^\[Audio\]\s*", "", inbound.strip())
+        raw_inbound = inbound.strip()
+        from_audio = raw_inbound.startswith("[Audio]")
+        inbound = re.sub(r"^\[Audio\]\s*", "", raw_inbound)
         if not inbound.strip() or inbound.strip() == "[Audio]":
             return {"ok": False, "reason": "empty_inbound"}
 
         db = SessionLocal()
         try:
             try:
-                decision = await generate_whatsapp_reply(
-                    db=db,
-                    inbound_text=inbound,
-                    item_type="message",
-                    author_username=key,
-                    thread_history=history[:-1] if history else [],
-                    channel="whatsapp",
-                )
+                if from_audio and _looks_like_audio_personal_data_dictation(inbound):
+                    # Dictated RUT/email/phone in a voice note is transcribed
+                    # unreliably; never book from it and never echo the garbled
+                    # values back as if they were confirmed data.
+                    decision = {
+                        "action": "reply",
+                        "message": (
+                            "Perfecto, seguimos con tu reserva. Para registrar "
+                            "tus datos sin errores los necesito por escrito: "
+                            "en el audio se pueden confundir el RUT o pasaporte, "
+                            "el correo y el teléfono. ¿Me envías nombre completo, "
+                            "RUT o pasaporte, correo y teléfono en un mensaje de texto?"
+                        ),
+                        "reason": "audio_personal_data_text_request",
+                        "image_urls": [],
+                        "map_image_url": "",
+                    }
+                else:
+                    decision = await generate_whatsapp_reply(
+                        db=db,
+                        inbound_text=inbound,
+                        item_type="message",
+                        author_username=key,
+                        thread_history=history[:-1] if history else [],
+                        channel="whatsapp",
+                    )
             except Exception as exc:  # noqa: BLE001
                 logger.exception("DeepSeek WhatsApp reply crashed phone=%s", key)
                 _log_whatsapp_error(key, inbound, exc)
