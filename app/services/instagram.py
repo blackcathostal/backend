@@ -567,24 +567,16 @@ def thread_history_for_reply(
 
 
 def auto_reply_enabled() -> bool:
-    try:
-        if AUTO_REPLY_FILE.exists():
-            data = json.loads(AUTO_REPLY_FILE.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and "enabled" in data:
-                return bool(data["enabled"])
-    except (OSError, json.JSONDecodeError):
-        pass
-    return bool(settings.instagram_auto_reply_enabled)
+    from app.services.virtual_assistant import is_enabled
+
+    return is_enabled() and bool(settings.instagram_auto_reply_enabled)
 
 
 def set_auto_reply_enabled(enabled: bool) -> bool:
+    from app.services.virtual_assistant import set_enabled
+
     _ensure_dirs()
-    value = bool(enabled)
-    AUTO_REPLY_FILE.write_text(
-        json.dumps({"enabled": value}, ensure_ascii=False),
-        encoding="utf-8",
-    )
-    return value
+    return set_enabled(enabled)
 
 
 def update_inbox_message(item_id: str, text: str) -> dict[str, Any]:
@@ -2663,6 +2655,8 @@ async def _run_debounced_auto_reply(key: str, item_id: str, delay: float) -> Non
     try:
         await asyncio.sleep(delay)
     except asyncio.CancelledError:
+        return
+    if not auto_reply_enabled():
         return
     try:
         await run_auto_reply(item_id)

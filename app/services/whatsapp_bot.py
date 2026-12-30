@@ -50,7 +50,9 @@ def normalize_wa_phone(raw: str) -> str:
 
 
 def auto_reply_enabled() -> bool:
-    return bool(getattr(settings, "whatsapp_auto_reply_enabled", True))
+    from app.services.virtual_assistant import is_enabled
+
+    return is_enabled() and bool(getattr(settings, "whatsapp_auto_reply_enabled", True))
 
 
 def bot_allowlist() -> set[str]:
@@ -1018,6 +1020,8 @@ async def schedule_auto_reply(phone: str) -> None:
                     if wait_for <= 0:
                         break
                     await asyncio.sleep(wait_for)
+                if not auto_reply_enabled():
+                    return
                 await run_auto_reply(key)
             except asyncio.CancelledError:
                 raise
@@ -1046,6 +1050,8 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
     key = normalize_wa_phone(phone)
     if not key:
         return {"ok": False, "reason": "invalid_phone"}
+    if not auto_reply_enabled():
+        return {"ok": False, "reason": "auto_reply_disabled"}
     if not phone_allowed(key):
         return {"ok": False, "reason": "not_allowlisted"}
     if bot_disabled_for_phone(key):

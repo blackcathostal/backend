@@ -30,6 +30,7 @@ from app.api import (
     roles,
     rooms,
     services,
+    settings,
     short_links,
     sliders,
     customers,
@@ -59,6 +60,7 @@ api_router.include_router(reviews.router)
 api_router.include_router(places.router)
 api_router.include_router(inquiries.router)
 api_router.include_router(short_links.router)
+api_router.include_router(settings.router)
 api_router.include_router(whatsapp.router)
 api_router.include_router(instagram.router)
 api_router.include_router(facebook.router)
