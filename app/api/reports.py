@@ -35,6 +35,7 @@ from app.schemas.reports import (
     OccupancyRoomTypeMonthRow,
     OccupancyRoomTypeRow,
     OccupancyRoomTypesByMonthOut,
+    ReceivedDocumentReportOut,
 )
 from app.services.eerr_snapshots import (
     empty_eerr_month_report,
@@ -1568,3 +1569,27 @@ def refresh_occupancy_report(
             detail="No se pudo actualizar ocupación desde FNS Informes.",
         ) from exc
     return _occupancy_out(payload)
+
+
+@router.get("/received-documents", response_model=ReceivedDocumentReportOut)
+def received_documents_report(
+    supplier: str = "",
+    document_kind: str = "all",
+    from_date: str | None = None,
+    to_date: str | None = None,
+    db: Session = Depends(get_db),
+    _: Users = Depends(get_current_user),
+) -> ReceivedDocumentReportOut:
+    from app.services.received_document_report import list_received_document_report
+
+    try:
+        payload = list_received_document_report(
+            db,
+            supplier=supplier,
+            document_kind=document_kind,
+            from_date=from_date,
+            to_date=to_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ReceivedDocumentReportOut.model_validate(payload)

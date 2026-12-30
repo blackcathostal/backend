@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+from datetime import date
+
 from pydantic import BaseModel, Field
+
+from app.schemas.tax_documents import TaxDocumentOut
 
 
 class EerrAccountRow(BaseModel):
@@ -153,6 +157,19 @@ class OccupancyRoomTypeMonthRow(BaseModel):
     capacity: int | None = None
     monthly_pct: dict[str, float | None] = Field(default_factory=dict)
     average_pct: float | None = None
+
+
+class ReceivedDocumentReportOut(BaseModel):
+    items: list[TaxDocumentOut] = Field(default_factory=list)
+    total: int = 0
+    supplier_count: int = 0
+    net_amount: float = 0
+    tax_amount: float = 0
+    total_amount: float = 0
+    from_date: date
+    to_date: date
+    supplier: str = ""
+    document_kind: str = "all"
 
 
 class OccupancyRoomTypesByMonthOut(BaseModel):
