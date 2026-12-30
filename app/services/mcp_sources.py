@@ -1041,7 +1041,7 @@ def _shared_dorm_preference_gate(
         "error": "missing_shared_dorm_preference",
         "shared_dorm_options": ["men", "women"],
         "message": (
-            "Compartida requiere preferencia de dormitorio. "
+            "La habitación compartida requiere indicar si es de hombres o de mujeres. "
             "Di: «Tenemos compartidas solo para hombres y solo para mujeres; "
             "¿cuál requieres?». "
             "No preguntes orientación sexual ni fuerces «¿eres hombre o mujer?». "

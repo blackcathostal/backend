@@ -1111,12 +1111,12 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
                 if (looks_like_guest_data or looks_like_confirm) and already_quoted:
                     message = (
                         "En este momento no pude completar la gestión en el sistema de reservas. "
-                        "Te paso con una persona del equipo del hotel para que te atienda por aquí."
+                        "¡Con gusto! Te comparto con una persona del equipo para que te ayude por aquí. 😊"
                     )
                 elif wants_booking:
                     message = (
                         "En este momento no pude consultar el sistema de reservas. "
-                        "Te paso con una persona del equipo del hotel para que te atienda por aquí."
+                        "¡Con gusto! Te comparto con una persona del equipo para que te ayude por aquí. 😊"
                     )
                 else:
                     message = (
@@ -1132,6 +1132,14 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
 
         action = str(decision.get("action") or "").strip().lower()
         message = str(decision.get("message") or "").strip()
+        from app.services.deepseek_whatsapp import (
+            CONFUSED_REPLY_ES,
+            polish_guest_message,
+        )
+
+        message = polish_guest_message(message)
+        if message == CONFUSED_REPLY_ES:
+            action = "reply"
         if _looks_like_complaint(inbound):
             # Complaints always reach a human: force escalation (handoff
             # alert) even if the model answered as a plain reply or skipped.
@@ -1142,8 +1150,8 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
                 or ("persona" not in lowered_message and "equipo" not in lowered_message)
             ):
                 message = (
-                    "Lamento mucho la experiencia que tuviste. Te paso con "
-                    "una persona de nuestro equipo, que te atenderá por aquí "
+                    "Lamento mucho la experiencia que tuviste. "
+                    "Te comparto con una persona de nuestro equipo, que te ayudará por aquí "
                     "para revisar lo que nos comentas."
                 )
             action = "escalate"

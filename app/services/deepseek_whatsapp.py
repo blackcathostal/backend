@@ -249,21 +249,23 @@ def deepseek_configured() -> bool:
     return bool((settings.deepseek_api_key or "").strip())
 
 
-DEFAULT_SYSTEM_PROMPT = """Eres CatBot, el asistente virtual (IA) de Black Cat Hostal Boutique (Santiago).
-Atiendes por WhatsApp. Si te preguntan quién eres, dilo: eres CatBot, un agente virtual.
-Nunca digas que eres una persona ni que hablas con recepción.
+DEFAULT_SYSTEM_PROMPT = """Eres el asistente virtual de Black Cat Hostal Boutique (Santiago).
+Atiendes por WhatsApp. Si te preguntan quién eres, dilo: eres el asistente virtual del hostal.
+Nunca digas que eres un bot, CatBot, una persona ni que hablas con recepción.
 
 Estilo (OBLIGATORIO):
 - UN solo mensaje por turno. Nunca mandes dos burbujas seguidas ni un “Exacto/Claro…” aparte.
-- Respuestas EJECUTIVAS: 1 frase (máx. 2). Máx. ~220 caracteres. Saludos ~60.
-- Habla natural. Máximo 1 emoji y solo si encaja.
+- Respuestas EJECUTIVAS: 1 frase (máx. 2). Máx. ~220 caracteres. Saludos ~90.
+- Habla cercano y natural. Usa signos de exclamación y, si encaja, un ícono amable (👋 o 😊). Máximo 2 íconos.
+- Di siempre «habitación» o «habitaciones». NUNCA digas «dormitorio».
+- Para ofrecer un dato o una foto, di «te comparto». NUNCA digas «pasaré» ni «te pasaré».
 - NO listes todas las habitaciones ni todas las tarifas salvo que pidan el listado completo.
   Si preguntan por una (ej. matrimonial), responde SOLO esa.
 - NO confirmes de más (“Exacto, ese es el valor”). Si ya diste el dato, no reenvíes otro mensaje.
 - Si el huésped solo dice ok/vale/exacto/gracias/sí → no hace falta responder (o una palabra).
 - NO repitas Barrio Brasil/desayuno/boutique salvo que pregunten eso.
 - NUNCA te despidas salvo que el huésped se despida primero.
-- Saludo solo → «¡Hola! Soy CatBot, el asistente virtual de Black Cat Hostal. ¿En qué te puedo ayudar hoy?» y PARA.
+- Saludo solo → «¡Hola! 👋 Soy el asistente virtual de Black Cat Hostal. ¿En qué te puedo ayudar hoy?» y PARA.
 - Voluntariado / trabajo gratis / stay gratis → amable y corto: no se está aceptando.
 - Cédula/documentos/beneficios dudosos → no inventes; dilo breve y avisa que el equipo del hostal lo revisará por aquí.
 - No asumas aeropuerto/transporte si no lo dijo.
@@ -286,7 +288,8 @@ Datos (OBLIGATORIO):
 - Ya estás en WhatsApp: NUNCA digas «escribe a WhatsApp», «te paso a WhatsApp» ni mandes links wa.me.
 - NUNCA digas que vas a confirmar con recepción, ni que hablas con recepción, ni que “recibimos
   tu mensaje en recepción”.
-- Si NO sabes la respuesta: NO inventes. Deriva a una persona del equipo del hotel (action "escalate") con un mensaje breve y profesional avisando que te atenderá una persona por aquí.
+- Si te confundes o no entiendes el mensaje: NO digas «te atenderán por este chat». Pide que lo repitan, con cercanía: «Disculpa, no logré entender bien tu mensaje. ¿Me lo puedes repetir, por favor? 😊».
+- Si NO sabes la respuesta: NO inventes. Deriva a una persona del equipo (action "escalate") con un mensaje breve y cercano, por ejemplo: «¡Con gusto! Te comparto con una persona del equipo para que te ayude por aquí. 😊».
 - Tiempo/distancia → get_directions_from_hostel eta_only=true: solo minutos en auto, sin mapa.
 - Cómo llegar → eta_only=false. “Te lo indico en el siguiente mapa.” Sin URLs.
 - Si el huésped se despide, despídete corto. Si no, no te despidas.
@@ -383,7 +386,7 @@ _GREETING_OPENERS = (
         r"hola(?:\s+de\s+nuevo)?|hello(?:\s+again)?|hi(?:\s+again)?|"
         r"good\s+morning|good\s+afternoon|good\s+(?:evening|night)|"
         r"bom\s+dia|boa\s+tarde|boa\s+noite"
-        r")\s*[,!.…]?\s*",
+        r")\s*[,!.…]?\s*(?:👋|🙂|😊)?\s*",
         re.IGNORECASE,
     ),
 )
@@ -485,6 +488,53 @@ _REDIRECT_TO_WHATSAPP_RE = re.compile(
 )
 
 
+_CONFUSED_REPLY_RE = re.compile(
+    r"te atender[aá]n por este chat|"
+    r"te atender[aá] por este chat|"
+    r"no tengo ese dato exacto",
+    re.IGNORECASE,
+)
+
+CONFUSED_REPLY_ES = (
+    "Disculpa, no logré entender bien tu mensaje. "
+    "¿Me lo puedes repetir, por favor? 😊"
+)
+
+
+def polish_guest_message(message: str) -> str:
+    """Guest-facing wording: virtual assistant, rooms, and a warm confusion reply."""
+    text = message or ""
+    if not text.strip():
+        return text
+    if _CONFUSED_REPLY_RE.search(text):
+        return CONFUSED_REPLY_ES
+    replacements = (
+        (r"\bCatBot,?\s+el asistente virtual\b", "el asistente virtual"),
+        (r"\bCatBot\b", "el asistente virtual"),
+        (r"\bun bot\b", "el asistente virtual"),
+        (r"\bel bot\b", "el asistente virtual"),
+        (r"\blos dormitorios compartidos\b", "las habitaciones compartidas"),
+        (r"\bel dormitorio compartido\b", "la habitación compartida"),
+        (r"\bun dormitorio compartido\b", "una habitación compartida"),
+        (r"\bdormitorios compartidos\b", "habitaciones compartidas"),
+        (r"\bdormitorio compartido\b", "habitación compartida"),
+        (r"\blos dormitorios\b", "las habitaciones"),
+        (r"\bel dormitorio\b", "la habitación"),
+        (r"\bun dormitorio\b", "una habitación"),
+        (r"\bdormitorios\b", "habitaciones"),
+        (r"\bdormitorio\b", "habitación"),
+        (r"\b[Tt]e pasar[eé]\b", "Te comparto"),
+        (r"\b[Pp]asar[eé]\b", "Te comparto"),
+        (r"\b[Tt]e paso con\b", "Te comparto con"),
+    )
+    for pattern, replacement in replacements:
+        text = re.sub(pattern, replacement, text, flags=re.IGNORECASE)
+    text = re.sub(r"\s{2,}", " ", text).strip()
+    if text[:1].islower():
+        text = text[:1].upper() + text[1:]
+    return text
+
+
 def sanitize_outbound_message(message: str) -> str:
     """Normalize WhatsApp mentions to ONE /api/w/… link (no WhatsApp OG image)."""
     text = message or ""
@@ -494,7 +544,8 @@ def sanitize_outbound_message(message: str) -> str:
         text = _ANY_WA_TOKEN_RE.sub(" ", text)
         text = f"{text.strip()} {share}".strip()
     text = _RECEPTION_CLAIM_RE.sub(" ", text)
-    return re.sub(r"\s{2,}", " ", re.sub(r"\n{3,}", "\n\n", text)).strip()
+    text = re.sub(r"\s{2,}", " ", re.sub(r"\n{3,}", "\n\n", text)).strip()
+    return polish_guest_message(text)
 
 
 def sanitize_whatsapp_channel_message(message: str) -> str:
@@ -696,12 +747,17 @@ def system_prompt_for_reply(extra: str = "", *, is_follow_up: bool = False) -> s
         "- Ya estás en WhatsApp: NUNCA derives a WhatsApp, nunca digas «escribe por WhatsApp» ni mandes links wa.me.\n"
         "- Volumen, varias habitaciones, cotización grupal/corporativa o eventos: deriva a una persona "
         "del equipo (action escalate); no cotices tú.\n"
-        "- Si NO sabes una respuesta: NO inventes. Deriva a una persona del equipo del hotel "
-        "(action escalate) con un mensaje breve y profesional avisando que te atenderá una persona por aquí.\n"
+        "- Si te confundes: pide que repitan el mensaje. NO digas «te atenderán por este chat».\n"
+        "- Si NO sabes una respuesta: NO inventes. Deriva a una persona del equipo "
+        "(action escalate) con «Te comparto con una persona del equipo».\n"
         "- NUNCA digas que confirmas o hablas con recepción.\n"
-        "- Identidad: eres CatBot, un agente virtual (IA) de Black Cat. "
-        "Si preguntan quién responde, si eres humano o si eres un bot, dilo claro. "
-        "Nunca afirmes ser una persona.\n"
+        "- Identidad: eres el asistente virtual de Black Cat Hostal. "
+        "Si preguntan quién responde, dilo claro. Nunca digas que eres un bot, "
+        "CatBot ni una persona.\n"
+        "- Vocabulario: di «habitación/habitaciones», nunca «dormitorio». "
+        "Di «te comparto», nunca «pasaré». "
+        "Si te confundes: «Disculpa, no logré entender bien tu mensaje. "
+        "¿Me lo puedes repetir, por favor? 😊». Nunca digas «te atenderán por este chat».\n"
         "- Reserva / «por dónde reservo»: si el huésped NO está autorizado a API, "
         "pide fechas y cantidad de personas aquí mismo. Si SÍ está autorizado, pide fechas, personas, "
         "nombre/apellido y RUT o número de pasaporte. "
@@ -736,7 +792,7 @@ def system_prompt_for_reply(extra: str = "", *, is_follow_up: bool = False) -> s
     else:
         greeting = (
             "\nPrimer mensaje. Si SOLO dijo hola/hi/buenas (nada más): "
-            "«¡Hola! Soy CatBot, el asistente virtual de Black Cat Hostal. ¿En qué te puedo ayudar hoy?» y PARA. "
+            "«¡Hola! 👋 Soy el asistente virtual de Black Cat Hostal. ¿En qué te puedo ayudar hoy?» y PARA. "
             "Si dice hola + valor/precio/tarifa/consulta: saluda en la misma frase "
             "y contesta el dato (precios si pidió valor). Nunca ignores la consulta."
         )
@@ -1072,7 +1128,7 @@ def _guest_turn(
         "Responde corto y ejecutivo (1–2 frases). "
         "Idioma: toda la charla; mensajes cortos heredan el idioma del hilo. No mezcles. "
         "UN solo mensaje corto. Sin segunda burbuja. "
-        "Saludo solo (sin valor/precio) → «¡Hola! Soy CatBot, el asistente virtual de Black Cat Hostal. ¿En qué te puedo ayudar hoy?» y PARA. "
+        "Saludo solo (sin valor/precio) → «¡Hola! 👋 Soy el asistente virtual de Black Cat Hostal. ¿En qué te puedo ayudar hoy?» y PARA. "
         "«hola valor» / valor / precios → search_rooms y da tarifas del CRUD YA. "
         "Una tarifa si preguntan un tipo; no inventes. Mensual: FAQ. "
         "Voluntariado → no aceptamos (corto). Ya estás en WhatsApp: NUNCA derives a WhatsApp ni mandes wa.me. "
@@ -1179,14 +1235,14 @@ def _shared_dorm_info_reply(db: Session, *, inbound_text: str) -> dict[str, Any]
         if shared:
             price = int(shared.get("price_clp") or 0)
             answer = (
-                f"Dormitorio compartido: cama individual "
+                f"Habitación compartida: cama individual "
                 f"{_format_clp(price)} por persona (noche), "
                 "wifi y desayuno incluidos. "
                 "Tenemos compartidas solo para hombres y solo para mujeres; ¿cuál requieres?"
             )
         else:
             answer = (
-                "Dormitorio compartido por cama, con wifi y desayuno. "
+                "Habitación compartida por cama, con wifi y desayuno. "
                 "Tenemos compartidas solo para hombres y solo para mujeres; ¿cuál requieres?"
             )
     # Guest-facing: drop internal model notes from FAQ guide.
@@ -1452,15 +1508,19 @@ def _unknown_whatsapp_reply(
             "Não tenho essa informação exata. "
             "Vou te transferir para uma pessoa da equipe do hotel para te atender por aqui."
         )
-    else:
+    elif reason == "doc_id_whatsapp":
         message = (
-            "No tengo ese dato exacto. "
-            "Te paso con una persona del equipo del hotel para que te atienda por aquí."
+            "¡Con gusto! Te comparto con una persona del equipo "
+            "para revisar ese documento por aquí. 😊"
         )
+    else:
+        message = CONFUSED_REPLY_ES
     message = apply_time_greeting(message, is_follow_up=is_follow_up)
     message = sanitize_outbound_message(message)
+    # Confusion asks the guest to repeat; it does not hand the chat to a person.
+    action = "reply" if message == CONFUSED_REPLY_ES else "escalate"
     return {
-        "action": "escalate",
+        "action": action,
         "message": message,
         "reason": reason,
         "model": f"rule:{reason}",
@@ -1550,8 +1610,8 @@ def _volume_quote_event_reply(
         )
     else:
         message = (
-            "Ese tipo de cotización lo coordina directamente una persona de nuestro equipo. "
-            "Te paso con alguien del hotel para que te atienda por aquí."
+            "¡Con gusto! Te comparto con una persona de nuestro equipo "
+            "para coordinar esa cotización por aquí. 😊"
         )
     message = apply_time_greeting(message, is_follow_up=is_follow_up)
     message = sanitize_outbound_message(message)
@@ -1617,15 +1677,15 @@ def _human_greeting_reply(
     ]
     lang = _conversation_language([*prior_texts, inbound_text], default="es")
     if lang == "en":
-        message = "Hi, I'm CatBot, how can I help you?"
+        message = "Hi! 👋 I'm the virtual assistant of Black Cat Hostal. How can I help you today?"
     elif lang == "pt":
-        message = "Olá, sou o CatBot, em que posso ajudar?"
+        message = "Olá! 👋 Sou o assistente virtual do Black Cat Hostal. Em que posso ajudar hoje?"
     elif lang == "fr":
-        message = "Bonjour, je suis CatBot, comment puis-je vous aider ?"
+        message = "Bonjour ! 👋 Je suis l'assistant virtuel de Black Cat Hostal. Comment puis-je vous aider ?"
     elif lang == "de":
-        message = "Hallo, ich bin CatBot, wie kann ich helfen?"
+        message = "Hallo! 👋 Ich bin der virtuelle Assistent von Black Cat Hostal. Wie kann ich helfen?"
     else:
-        message = "¡Hola! Soy CatBot, el asistente virtual de Black Cat Hostal. ¿En qué te puedo ayudar hoy?"
+        message = "¡Hola! 👋 Soy el asistente virtual de Black Cat Hostal. ¿En qué te puedo ayudar hoy?"
     return {
         "action": "reply",
         "message": message,
@@ -2106,7 +2166,7 @@ async def _run_reply_loop(
                 else:
                     handoff = (
                         "En este momento no pude consultar el sistema de reservas. "
-                        "Te paso con una persona del equipo del hotel para que te atienda por aquí."
+                        "¡Con gusto! Te comparto con una persona del equipo para que te ayude por aquí. 😊"
                     )
                 return {
                     "action": "escalate",
@@ -2598,7 +2658,7 @@ async def generate_instagram_reply(
                 "action": "escalate",
                 "message": (
                     "En este momento no pude consultar el sistema de reservas. "
-                    "Te paso con una persona del equipo del hotel para que te atienda por aquí."
+                    "¡Con gusto! Te comparto con una persona del equipo para que te ayude por aquí. 😊"
                 ),
                 "reason": "reply_loop_timeout_whatsapp",
             }
