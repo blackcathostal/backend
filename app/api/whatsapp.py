@@ -96,8 +96,16 @@ def get_whatsapp_bot_enabled(
     key = whatsapp_bot.normalize_wa_phone(phone)
     if not key:
         raise HTTPException(status_code=400, detail="Número de WhatsApp inválido.")
+    from app.services.virtual_assistant import is_channel_enabled
+
     disabled = whatsapp_bot.bot_disabled_for_phone(key)
-    return {"phone": key, "enabled": not disabled, "bot_disabled": disabled}
+    channel_enabled = is_channel_enabled("whatsapp")
+    return {
+        "phone": key,
+        "enabled": channel_enabled and not disabled,
+        "bot_disabled": disabled,
+        "channel_enabled": channel_enabled,
+    }
 
 
 @router.put("/threads/{phone}/bot")
@@ -107,7 +115,16 @@ def set_whatsapp_bot_enabled(
     _: Users = Depends(get_current_user),
 ) -> dict[str, Any]:
     try:
-        return {"ok": True, **whatsapp_bot.set_bot_enabled(phone, payload.enabled)}
+        from app.services.virtual_assistant import is_channel_enabled
+
+        result = whatsapp_bot.set_bot_enabled(phone, payload.enabled)
+        channel_enabled = is_channel_enabled("whatsapp")
+        return {
+            "ok": True,
+            **result,
+            "channel_enabled": channel_enabled,
+            "enabled": channel_enabled and bool(result.get("enabled")),
+        }
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

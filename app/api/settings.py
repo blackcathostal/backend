@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.core.security import get_current_user
@@ -15,12 +15,15 @@ router = APIRouter(prefix="/settings", tags=["settings"])
 
 
 class VirtualAssistantBody(BaseModel):
-    enabled: bool
+    enabled: bool | None = None
+    whatsapp: bool | None = None
+    instagram: bool | None = None
+    facebook: bool | None = None
 
 
 @router.get("/virtual-assistant")
 def get_virtual_assistant(_: Users = Depends(get_current_user)) -> dict[str, Any]:
-    return {"enabled": virtual_assistant.is_enabled()}
+    return virtual_assistant.snapshot()
 
 
 @router.put("/virtual-assistant")
@@ -28,4 +31,8 @@ def update_virtual_assistant(
     body: VirtualAssistantBody,
     _: Users = Depends(get_current_user),
 ) -> dict[str, Any]:
-    return {"enabled": virtual_assistant.set_enabled(body.enabled)}
+    payload = body.model_dump(exclude_none=True)
+    try:
+        return virtual_assistant.update(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

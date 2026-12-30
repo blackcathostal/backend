@@ -50,9 +50,9 @@ def normalize_wa_phone(raw: str) -> str:
 
 
 def auto_reply_enabled() -> bool:
-    from app.services.virtual_assistant import is_enabled
+    from app.services.virtual_assistant import is_channel_enabled
 
-    return is_enabled() and bool(getattr(settings, "whatsapp_auto_reply_enabled", True))
+    return is_channel_enabled("whatsapp")
 
 
 def bot_allowlist() -> set[str]:
@@ -324,6 +324,7 @@ def list_threads(days: int = 10) -> list[dict[str, Any]]:
     if days and days > 0:
         cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=int(days))).isoformat()
     items: list[dict[str, Any]] = []
+    channel_enabled = auto_reply_enabled()
     for phone, entry in threads.items():
         if not isinstance(entry, dict):
             continue
@@ -357,7 +358,8 @@ def list_threads(days: int = 10) -> list[dict[str, Any]]:
                 "last_message": last_message,
                 "updated_at": updated_at,
                 "bot_paused": _takeover_active(entry),
-                "bot_disabled": bot_disabled_for_phone(str(phone)),
+                "bot_disabled": (not channel_enabled) or bot_disabled_for_phone(str(phone)),
+                "channel_enabled": channel_enabled,
                 "human_takeover_at": str(entry.get("human_takeover_at") or ""),
             }
         )

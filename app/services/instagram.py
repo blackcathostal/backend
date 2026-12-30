@@ -567,16 +567,17 @@ def thread_history_for_reply(
 
 
 def auto_reply_enabled() -> bool:
-    from app.services.virtual_assistant import is_enabled
+    from app.services.virtual_assistant import is_channel_enabled
 
-    return is_enabled() and bool(settings.instagram_auto_reply_enabled)
+    return is_channel_enabled("instagram")
 
 
 def set_auto_reply_enabled(enabled: bool) -> bool:
-    from app.services.virtual_assistant import set_enabled
+    from app.services.virtual_assistant import set_channel
 
     _ensure_dirs()
-    return set_enabled(enabled)
+    snapshot = set_channel("instagram", enabled)
+    return bool(snapshot.get("instagram_active"))
 
 
 def update_inbox_message(item_id: str, text: str) -> dict[str, Any]:
@@ -2916,6 +2917,9 @@ async def _run_auto_reply_locked(item_id: str) -> dict[str, Any]:
     item = get_inbox_item(item_id)
     if not item:
         raise InstagramError("Item de inbox no encontrado")
+
+    if not auto_reply_enabled():
+        return item
 
     if item.get("type") in {"comment", "mention"} and _is_own_instagram_actor(
         author_id=str(item.get("author_id") or ""),

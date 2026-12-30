@@ -28,6 +28,10 @@ class InboxTextBody(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
 
 
+class AutoReplyBody(BaseModel):
+    enabled: bool
+
+
 def _http(exc: Exception) -> HTTPException:
     if isinstance(exc, fb.FacebookConfigError):
         return HTTPException(status_code=400, detail=str(exc))
@@ -39,6 +43,15 @@ def _http(exc: Exception) -> HTTPException:
 @router.get("/status")
 def facebook_status(_: Users = Depends(get_current_user)) -> dict[str, Any]:
     return fb.status()
+
+
+@router.put("/auto-reply")
+def update_facebook_auto_reply(
+    body: AutoReplyBody,
+    _: Users = Depends(get_current_user),
+) -> dict[str, bool]:
+    enabled = fb.set_auto_reply_enabled(body.enabled)
+    return {"enabled": enabled}
 
 
 @router.get("/posts")

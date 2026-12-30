@@ -33,17 +33,26 @@ COMMENT_FIELDS = (
 
 
 def status() -> dict[str, Any]:
+    from app.services.virtual_assistant import is_channel_enabled
+
     data = connection_status()
     return {
         "meta_configured": data.get("meta_configured"),
         "deepseek_configured": data.get("deepseek_configured"),
-        "auto_reply_enabled": data.get("auto_reply_enabled"),
+        "auto_reply_enabled": is_channel_enabled("facebook"),
         "connected": data.get("connected"),
         "page_id": data.get("page_id"),
         "page_name": data.get("page_name"),
         "connected_at": data.get("connected_at"),
         "hint": data.get("hint"),
     }
+
+
+def set_auto_reply_enabled(enabled: bool) -> bool:
+    from app.services.virtual_assistant import set_channel
+
+    snapshot = set_channel("facebook", enabled)
+    return bool(snapshot.get("facebook_active"))
 
 
 def _serialize_post(post: dict[str, Any]) -> dict[str, Any]:
@@ -1023,6 +1032,10 @@ async def suggest_inbox_reply(item_id: str) -> dict[str, Any]:
 
 
 async def auto_inbox_reply(item_id: str) -> dict[str, Any]:
+    from app.services.virtual_assistant import is_channel_enabled
+
+    if not is_channel_enabled("facebook"):
+        raise InstagramError("El asistente virtual de Facebook está apagado")
     decision = await suggest_inbox_reply(item_id)
     if decision.get("action") == "escalate":
         return get_inbox_detail(item_id)
