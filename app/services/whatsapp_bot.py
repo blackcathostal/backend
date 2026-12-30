@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 THREAD_FILE = settings.uploads_dir / "cache" / "whatsapp_bot_threads.json"
 SEEN_FILE = settings.uploads_dir / "cache" / "whatsapp_bot_seen.json"
 HANDOFF_FILE = settings.uploads_dir / "cache" / "whatsapp_handoff_alerts.json"
+DISABLED_FILE = settings.uploads_dir / "cache" / "whatsapp_bot_disabled.json"
 MAX_THREAD_TURNS = 24
 MAX_STORED_THREAD_TURNS = 400
 THREAD_HISTORY_DAYS = 10
@@ -67,6 +68,34 @@ def phone_allowed(phone: str) -> bool:
     if not allowed:
         return False
     return normalize_wa_phone(phone) in allowed
+
+
+def _load_disabled_phones() -> dict[str, Any]:
+    data = _read_json(DISABLED_FILE, {})
+    return data if isinstance(data, dict) else {}
+
+
+def bot_disabled_for_phone(phone: str) -> bool:
+    """True when staff turned the assistant off permanently for this guest."""
+    key = normalize_wa_phone(phone)
+    if not key:
+        return False
+    row = _load_disabled_phones().get(key)
+    return isinstance(row, dict) and bool(row.get("disabled"))
+
+
+def set_bot_enabled(phone: str, enabled: bool) -> dict[str, Any]:
+    """Turn the assistant on or off for one guest until staff changes it again."""
+    key = normalize_wa_phone(phone)
+    if not key:
+        raise ValueError("Número de WhatsApp inválido.")
+    store = _load_disabled_phones()
+    if enabled:
+        store.pop(key, None)
+    else:
+        store[key] = {"disabled": True, "disabled_at": _now_iso()}
+    _write_json(DISABLED_FILE, store)
+    return {"phone": key, "enabled": bool(enabled), "bot_disabled": not bool(enabled)}
 
 
 def _read_json(path: Path, default: Any) -> Any:
@@ -326,6 +355,7 @@ def list_threads(days: int = 10) -> list[dict[str, Any]]:
                 "last_message": last_message,
                 "updated_at": updated_at,
                 "bot_paused": _takeover_active(entry),
+                "bot_disabled": bot_disabled_for_phone(str(phone)),
                 "human_takeover_at": str(entry.get("human_takeover_at") or ""),
             }
         )
@@ -876,7 +906,7 @@ async def _transcribe_audio_in_background(
         logger.info("WhatsApp audio transcribed phone=%s chars=%s", phone, len(transcript))
         if role != "user":
             return
-        if human_takeover_active(phone):
+        if human_takeover_active(phone) or bot_disabled_for_phone(phone):
             return
         if (
             auto_reply_enabled()
@@ -947,6 +977,9 @@ async def process_whatsapp_webhook(payload: dict[str, Any]) -> list[dict[str, An
         if _maybe_schedule_audio_transcription(row=row, phone=phone, role="user"):
             results.append({"phone": phone, "saved": True, "transcribing": True, "message_id": mid})
             continue
+        if bot_disabled_for_phone(phone):
+            results.append({"phone": phone, "saved": True, "skipped": "bot_disabled", "message_id": mid})
+            continue
         if human_takeover_active(phone):
             results.append({"phone": phone, "saved": True, "skipped": "human_takeover", "message_id": mid})
             continue
@@ -1015,6 +1048,8 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
         return {"ok": False, "reason": "invalid_phone"}
     if not phone_allowed(key):
         return {"ok": False, "reason": "not_allowlisted"}
+    if bot_disabled_for_phone(key):
+        return {"ok": False, "reason": "bot_disabled"}
     if human_takeover_active(key):
         return {"ok": False, "reason": "human_takeover"}
     lock = _peer_locks.setdefault(key, asyncio.Lock())

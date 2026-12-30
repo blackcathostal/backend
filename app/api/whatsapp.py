@@ -22,6 +22,10 @@ class WhatsappReplyPayload(BaseModel):
     message: str
 
 
+class WhatsappBotEnabledPayload(BaseModel):
+    enabled: bool
+
+
 @router.get("/booking-email")
 def get_booking_email(
     _: Users = Depends(get_current_user),
@@ -82,6 +86,30 @@ async def reply_whatsapp_thread(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/threads/{phone}/bot")
+def get_whatsapp_bot_enabled(
+    phone: str,
+    _: Users = Depends(get_current_user),
+) -> dict[str, Any]:
+    key = whatsapp_bot.normalize_wa_phone(phone)
+    if not key:
+        raise HTTPException(status_code=400, detail="Número de WhatsApp inválido.")
+    disabled = whatsapp_bot.bot_disabled_for_phone(key)
+    return {"phone": key, "enabled": not disabled, "bot_disabled": disabled}
+
+
+@router.put("/threads/{phone}/bot")
+def set_whatsapp_bot_enabled(
+    phone: str,
+    payload: WhatsappBotEnabledPayload,
+    _: Users = Depends(get_current_user),
+) -> dict[str, Any]:
+    try:
+        return {"ok": True, **whatsapp_bot.set_bot_enabled(phone, payload.enabled)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/threads/{phone}/resume-bot")
