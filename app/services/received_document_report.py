@@ -58,6 +58,8 @@ def list_received_document_report(
     kind = str(document_kind or DOCUMENT_KIND_ALL).strip().lower() or DOCUMENT_KIND_ALL
     if kind not in ALLOWED_DOCUMENT_KINDS:
         raise ValueError("Tipo de documento inválido.")
+    if not str(supplier or "").strip():
+        raise ValueError("Selecciona un proveedor.")
 
     from app.api.tax_documents import _default_range, _parse_bound, _serialize_doc, _supplier_name_map
 
@@ -92,11 +94,6 @@ def list_received_document_report(
         type_name = row.dte_type.name if row.dte_type is not None else ""
         row_kind = document_kind_from_type(code=type_code or "", name=type_name or "")
         if kind != DOCUMENT_KIND_ALL and row_kind != kind:
-            continue
-        if kind == DOCUMENT_KIND_ALL and row_kind not in {
-            DOCUMENT_KIND_RECEIPT,
-            DOCUMENT_KIND_INVOICE,
-        }:
             continue
         company_name = names.get(row.identification_number or "", "")
         if not supplier_matches(
