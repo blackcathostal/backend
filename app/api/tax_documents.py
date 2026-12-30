@@ -21,6 +21,9 @@ from app.models.tax_documents import DteStatuses, DteTypes, TaxDocuments
 from app.models.users import Users
 from app.schemas.tax_documents import (
     DteStatusOut,
+    BankOut,
+    PaymentMethodOut,
+    PaymentOptionsOut,
     TaxDocumentBulkPaid,
     TaxDocumentClearResult,
     TaxDocumentCreate,
@@ -66,6 +69,13 @@ from app.services.commission_fees import (
 from app.services.utility_bills import (
     fetch_utility_received_documents,
     load_utility_bill_accounts,
+)
+from app.services.payment_catalog import (
+    ensure_payment_catalogs,
+    get_active_bank,
+    get_active_payment_method,
+    list_active_banks,
+    list_active_payment_methods,
 )
 
 # Issued DTE type codes treated as invoices (import from facturacion.cl when missing in FNS).
@@ -1519,6 +1529,19 @@ def list_dte_statuses(
     return _list_statuses(db)
 
 
+@router.get("/payment-options", response_model=PaymentOptionsOut)
+def list_payment_options(
+    db: Session = Depends(get_db),
+    _: Users = Depends(get_current_user),
+) -> PaymentOptionsOut:
+    """Active payment methods and banks for marking received documents as paid."""
+    ensure_payment_catalogs(db)
+    return PaymentOptionsOut(
+        methods=[PaymentMethodOut.model_validate(row) for row in list_active_payment_methods(db)],
+        banks=[BankOut.model_validate(row) for row in list_active_banks(db)],
+    )
+
+
 def _next_manual_folio(db: Session, *, version_id: int, type_id: int | None) -> str:
     """Generate a unique manual folio that will not collide with SII/FNS folios."""
     prefix = f"MAN-{date.today().strftime('%Y%m%d')}-"
@@ -1778,7 +1801,7 @@ def mark_documents_paid(
     db: Session = Depends(get_db),
     _: Users = Depends(get_current_user),
 ) -> TaxDocumentListResult:
-    """Mark selected received documents as Imputada Pagada and optional payment comment."""
+    """Mark selected received documents as Imputada Pagada with payment details."""
     ids = sorted({int(doc_id) for doc_id in (payload.document_ids or []) if int(doc_id) > 0})
     if not ids:
         raise HTTPException(status_code=400, detail="Seleccioná al menos un documento")
@@ -1786,6 +1809,17 @@ def mark_documents_paid(
     if paid_id is None:
         raise HTTPException(status_code=500, detail="Estado paid no configurado")
     comment = str(payload.comment or "").strip()[:255]
+    if not comment:
+        raise HTTPException(status_code=400, detail="El comentario es obligatorio")
+    ensure_payment_catalogs(db)
+    method = get_active_payment_method(db, payload.payment_method_code)
+    if method is None:
+        raise HTTPException(status_code=400, detail="Indicá el método de pago")
+    bank = None
+    if method.requires_bank:
+        bank = get_active_bank(db, payload.payment_bank_code)
+        if bank is None:
+            raise HTTPException(status_code=400, detail="Indicá el banco utilizado")
     rows = (
         db.query(TaxDocuments)
         .options(
@@ -1801,8 +1835,11 @@ def mark_documents_paid(
         raise HTTPException(status_code=404, detail="Documentos no encontrados")
     for row in rows:
         row.status_id = int(paid_id)
-        if comment:
-            row.comment = comment
+        row.comment = comment
+        row.payment_method_code = method.code
+        row.payment_method_name = method.name
+        row.payment_bank_code = bank.code if bank is not None else ""
+        row.payment_bank_name = bank.name if bank is not None else ""
         db.add(row)
     db.commit()
     refreshed = (

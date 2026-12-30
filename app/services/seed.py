@@ -695,6 +695,9 @@ def seed_database(db: Session) -> None:
         ensure_received_document_account_mappings_from_catalog(db)
         ensure_manual_received_boletas(db)
         ensure_manual_issued_parking_transfers(db)
+        from app.services.payment_catalog import ensure_payment_catalogs
+
+        ensure_payment_catalogs(db)
         from app.api.tax_documents import _mark_received_through_cutoff_paid
 
         _mark_received_through_cutoff_paid(db)

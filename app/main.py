@@ -33,6 +33,8 @@ from app.models import (  # noqa: F401
     OccupancyRoomTypeStats,
     IssuedDocumentAccountMappings,
     ReceivedDocumentAccountMappings,
+    PaymentMethods,
+    Banks,
     MailAccounts,
     Medias,
     Permissions,
@@ -531,6 +533,38 @@ def _ensure_schema_patches() -> None:
                         "ALTER TABLE tax_documents "
                         "ADD COLUMN comment VARCHAR(255) NOT NULL DEFAULT '' "
                         "AFTER source"
+                    )
+                )
+            if not column_exists("tax_documents", "payment_method_code"):
+                conn.execute(
+                    text(
+                        "ALTER TABLE tax_documents "
+                        "ADD COLUMN payment_method_code VARCHAR(40) NOT NULL DEFAULT '' "
+                        "AFTER comment"
+                    )
+                )
+            if not column_exists("tax_documents", "payment_method_name"):
+                conn.execute(
+                    text(
+                        "ALTER TABLE tax_documents "
+                        "ADD COLUMN payment_method_name VARCHAR(120) NOT NULL DEFAULT '' "
+                        "AFTER payment_method_code"
+                    )
+                )
+            if not column_exists("tax_documents", "payment_bank_code"):
+                conn.execute(
+                    text(
+                        "ALTER TABLE tax_documents "
+                        "ADD COLUMN payment_bank_code VARCHAR(20) NOT NULL DEFAULT '' "
+                        "AFTER payment_method_name"
+                    )
+                )
+            if not column_exists("tax_documents", "payment_bank_name"):
+                conn.execute(
+                    text(
+                        "ALTER TABLE tax_documents "
+                        "ADD COLUMN payment_bank_name VARCHAR(160) NOT NULL DEFAULT '' "
+                        "AFTER payment_bank_code"
                     )
                 )
 

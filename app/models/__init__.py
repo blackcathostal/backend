@@ -22,6 +22,8 @@ from app.models.occupancy_stats import OccupancyDayStats, OccupancyRoomTypeStats
 from app.models.mail_accounts import MailAccounts
 from app.models.medias import Medias
 from app.models.message_templates import MessageTemplates
+from app.models.banks import Banks
+from app.models.payment_methods import PaymentMethods
 from app.models.permissions import Permissions, RolePermissions
 from app.models.posts import Posts
 from app.models.issued_document_account_mappings import IssuedDocumentAccountMappings
@@ -77,6 +79,8 @@ __all__ = [
     "OccupancyRoomTypeStats",
     "IssuedDocumentAccountMappings",
     "ReceivedDocumentAccountMappings",
+    "PaymentMethods",
+    "Banks",
     "CommonAnswers",
     "TermsAndConditions",
     "VisitorSessions",

@@ -57,6 +57,10 @@ class TaxDocumentOut(BaseModel):
     pms_ref: str = ""
     source: str = "api"
     comment: str = ""
+    payment_method_code: str = ""
+    payment_method_name: str = ""
+    payment_bank_code: str = ""
+    payment_bank_name: str = ""
     has_pdf: bool = False
     created_at: datetime | None = None
     updated_at: datetime | None = None
@@ -74,6 +78,28 @@ class TaxDocumentPatch(BaseModel):
 class TaxDocumentBulkPaid(BaseModel):
     document_ids: list[int] = Field(default_factory=list)
     comment: str = Field(default="", max_length=255)
+    payment_method_code: str = Field(default="", max_length=40)
+    payment_bank_code: str = Field(default="", max_length=20)
+
+
+class PaymentMethodOut(BaseModel):
+    code: str
+    name: str
+    requires_bank: bool = True
+
+    model_config = {"from_attributes": True}
+
+
+class BankOut(BaseModel):
+    code: str
+    name: str
+
+    model_config = {"from_attributes": True}
+
+
+class PaymentOptionsOut(BaseModel):
+    methods: list[PaymentMethodOut]
+    banks: list[BankOut]
 
 
 class TaxDocumentCreate(BaseModel):

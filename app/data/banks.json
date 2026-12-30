@@ -1,0 +1,20 @@
+[
+  {"code": "001", "name": "Banco de Chile", "sort_order": 10, "active": true},
+  {"code": "009", "name": "Banco Internacional", "sort_order": 20, "active": true},
+  {"code": "012", "name": "BancoEstado", "sort_order": 30, "active": true},
+  {"code": "014", "name": "Scotiabank Chile", "sort_order": 40, "active": true},
+  {"code": "016", "name": "BCI", "sort_order": 50, "active": true},
+  {"code": "028", "name": "Banco BICE", "sort_order": 60, "active": true},
+  {"code": "031", "name": "HSBC Bank Chile", "sort_order": 70, "active": true},
+  {"code": "037", "name": "Banco Santander-Chile", "sort_order": 80, "active": true},
+  {"code": "039", "name": "Banco Itaú Chile", "sort_order": 90, "active": true},
+  {"code": "041", "name": "JP Morgan Chase Bank", "sort_order": 100, "active": true},
+  {"code": "051", "name": "Banco Falabella", "sort_order": 110, "active": true},
+  {"code": "053", "name": "Banco Ripley", "sort_order": 120, "active": true},
+  {"code": "055", "name": "Banco Consorcio", "sort_order": 130, "active": true},
+  {"code": "059", "name": "Banco BTG Pactual Chile", "sort_order": 140, "active": true},
+  {"code": "060", "name": "China Construction Bank", "sort_order": 150, "active": true},
+  {"code": "061", "name": "Bank of China", "sort_order": 160, "active": true},
+  {"code": "062", "name": "Tanner Banco Digital", "sort_order": 170, "active": true},
+  {"code": "063", "name": "Tenpo Bank Chile", "sort_order": 180, "active": true}
+]

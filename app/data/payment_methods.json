@@ -1,0 +1,44 @@
+[
+  {
+    "code": "bank_transfer",
+    "name": "Transferencia",
+    "requires_bank": true,
+    "sort_order": 10,
+    "active": true
+  },
+  {
+    "code": "cash",
+    "name": "Efectivo",
+    "requires_bank": false,
+    "sort_order": 20,
+    "active": true
+  },
+  {
+    "code": "debit_card",
+    "name": "Tarjeta de débito",
+    "requires_bank": true,
+    "sort_order": 30,
+    "active": true
+  },
+  {
+    "code": "credit_card",
+    "name": "Tarjeta de crédito",
+    "requires_bank": true,
+    "sort_order": 40,
+    "active": true
+  },
+  {
+    "code": "check",
+    "name": "Cheque",
+    "requires_bank": true,
+    "sort_order": 50,
+    "active": true
+  },
+  {
+    "code": "direct_debit",
+    "name": "Cargo automático",
+    "requires_bank": true,
+    "sort_order": 60,
+    "active": true
+  }
+]
