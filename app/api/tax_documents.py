@@ -804,19 +804,15 @@ def _portal_amount_from_raw(row: TaxDocuments) -> tuple[float, float, float, flo
     return total, net, exempt, tax
 
 
-def repair_received_credit_note_amounts(db: Session) -> int:
-    """Fill $0 received credit notes from portal raw totals and store them negative."""
-    received_id = dte_catalog.version_id_by_code(db, dte_catalog.VERSION_CODE_RECEIVED)
+def repair_credit_note_amounts(db: Session) -> int:
+    """Fill $0 credit notes from portal raw totals and store them negative."""
     credit_id = dte_catalog.type_id_by_code(db, dte_catalog.TYPE_CODE_CREDIT_NOTE)
-    if received_id is None or credit_id is None:
+    if credit_id is None:
         return 0
     rows = (
         db.query(TaxDocuments)
         .options(joinedload(TaxDocuments.dte_type))
-        .filter(
-            TaxDocuments.dte_version_id == int(received_id),
-            TaxDocuments.dte_type_id == int(credit_id),
-        )
+        .filter(TaxDocuments.dte_type_id == int(credit_id))
         .all()
     )
     changed = 0
@@ -851,6 +847,79 @@ def repair_received_credit_note_amounts(db: Session) -> int:
     if changed:
         db.commit()
     return changed
+
+
+def repair_received_credit_note_amounts(db: Session) -> int:
+    """Backward-compatible alias used by list/report/seed callers."""
+    return repair_credit_note_amounts(db)
+
+
+def mark_credit_notes_paid(db: Session) -> int:
+    """Credit notes settle immediately: keep every NC as Imputada Pagada."""
+    credit_id = dte_catalog.type_id_by_code(db, dte_catalog.TYPE_CODE_CREDIT_NOTE)
+    paid_id = dte_catalog.paid_status_id(db)
+    if credit_id is None or paid_id is None:
+        return 0
+    updated = (
+        db.query(TaxDocuments)
+        .filter(
+            TaxDocuments.dte_type_id == int(credit_id),
+            or_(
+                TaxDocuments.status_id.is_(None),
+                TaxDocuments.status_id != int(paid_id),
+            ),
+        )
+        .update({TaxDocuments.status_id: int(paid_id)}, synchronize_session=False)
+    )
+    if updated:
+        db.commit()
+    return int(updated or 0)
+
+
+def assign_unassigned_received_credit_note_accounts(db: Session) -> int:
+    """Give received credit notes an expense account so EERR can include them."""
+    from app.services.accounting_concept_map import catch_all_account, load_expense_accounts
+
+    received_id = dte_catalog.version_id_by_code(db, dte_catalog.VERSION_CODE_RECEIVED)
+    credit_id = dte_catalog.type_id_by_code(db, dte_catalog.TYPE_CODE_CREDIT_NOTE)
+    if received_id is None or credit_id is None:
+        return 0
+    mapping = load_active_received_account_map(db)
+    other = catch_all_account(load_expense_accounts(db))
+    other_id = int(other.id) if other is not None else None
+    rows = (
+        db.query(TaxDocuments)
+        .filter(
+            TaxDocuments.dte_version_id == int(received_id),
+            TaxDocuments.dte_type_id == int(credit_id),
+            TaxDocuments.accounting_account_id.is_(None),
+        )
+        .all()
+    )
+    updated = 0
+    for row in rows:
+        mapped_id = resolve_received_accounting_account_id(
+            db,
+            row.identification_number,
+            total_amount=abs(float(row.total_amount or 0)),
+            folio=row.folio,
+            mapping=mapping,
+        )
+        account_id = mapped_id or other_id
+        if not account_id:
+            continue
+        row.accounting_account_id = int(account_id)
+        updated += 1
+    if updated:
+        db.commit()
+    return updated
+
+
+def prepare_credit_notes_for_reports(db: Session) -> None:
+    """Repair NC amounts, mark them paid, and assign missing received accounts."""
+    repair_credit_note_amounts(db)
+    mark_credit_notes_paid(db)
+    assign_unassigned_received_credit_note_accounts(db)
 
 
 def _serialize_doc(row: TaxDocuments, *, company_name: str = "") -> TaxDocumentOut:
@@ -1153,6 +1222,7 @@ def _upsert_docs(
             db, item.get("payment_status_code")
         )
         paid_id = dte_catalog.paid_status_id(db)
+        credit_id = dte_catalog.type_id_by_code(db, dte_catalog.TYPE_CODE_CREDIT_NOTE)
         raw_payload = item.get("raw") if isinstance(item.get("raw"), dict) else {}
         item_source = str(item.get("source") or source or "").strip().lower()
         # FNS Informe Cobros rows are collected payments → always Imputada Pagada.
@@ -1179,12 +1249,22 @@ def _upsert_docs(
             and item.get("has_concepts")
         ):
             payment_status_id = paid_id or payment_status_id
+        credit_note_item = _item_is_credit_note(item) or (
+            credit_id is not None and type_id is not None and int(type_id) == int(credit_id)
+        )
         received_auto_paid = (
             version_id == received_id
-            and issued_at is not None
-            and issued_at <= _received_auto_paid_through()
             and paid_id is not None
+            and (
+                credit_note_item
+                or (
+                    issued_at is not None
+                    and issued_at <= _received_auto_paid_through()
+                )
+            )
         )
+        if credit_note_item and paid_id is not None:
+            payment_status_id = int(paid_id)
 
         is_new = row is None
         if is_new:
@@ -1219,11 +1299,7 @@ def _upsert_docs(
                 or raw_payload.get("total")
                 or 0
             )
-        if (
-            version_id == received_id
-            and abs(total_amount) > 0.5
-            and _item_is_credit_note(item)
-        ):
+        if credit_note_item and abs(total_amount) > 0.5:
             total_amount = -abs(total_amount)
         # Issued already imported with same date + same business amount → keep.
         # For USD Cobros: compare original US$ monto (not CLP). FX rate changes alone
@@ -1320,9 +1396,8 @@ def _upsert_docs(
             exempt_amount=exempt_amount,
             tax_amount=tax_amount,
         )
-        if version_id == received_id and (
-            _item_is_credit_note(item)
-            or dte_catalog._alias_type_code(doc_type_hint) == dte_catalog.TYPE_CODE_CREDIT_NOTE
+        if credit_note_item or (
+            dte_catalog._alias_type_code(doc_type_hint) == dte_catalog.TYPE_CODE_CREDIT_NOTE
         ):
             total_amount, net_amount, exempt_amount, tax_amount = _sign_credit_note_amounts(
                 total_amount,
@@ -1378,7 +1453,7 @@ def _upsert_docs(
                 mapped_id = resolve_received_accounting_account_id(
                     db,
                     identification_number,
-                    total_amount=float(item.get("total_amount") or 0),
+                    total_amount=abs(float(item.get("total_amount") or total_amount or 0)),
                     folio=str(item.get("folio") or folio or ""),
                     mapping=received_account_map,
                 )
@@ -1624,7 +1699,8 @@ def list_issued(
     db: Session = Depends(get_db),
     _: Users = Depends(get_current_user),
 ) -> TaxDocumentListResult:
-    # Read-only list. Manual parking seeds run on Actualizar / startup seed — not on every GET.
+    # Manual parking seeds run on Actualizar / startup seed. Credit notes are repaired here.
+    prepare_credit_notes_for_reports(db)
     start, end = _default_range()
     version_id = dte_catalog.version_id_from_raw(db, dte_catalog.VERSION_CODE_ISSUED)
     return _list_version(
@@ -1643,8 +1719,8 @@ def list_received(
     _: Users = Depends(get_current_user),
 ) -> TaxDocumentListResult:
     # Manual boletas + October paid cutoff run on Actualizar / seed — not every GET.
-    # Credit-note $0 rows are repaired here so Recibidas shows the parsed negative amount.
-    repair_received_credit_note_amounts(db)
+    # Credit notes are repaired, marked paid, and assigned an account here.
+    prepare_credit_notes_for_reports(db)
     start, end = _default_range()
     version_id = dte_catalog.version_id_from_raw(db, dte_catalog.VERSION_CODE_RECEIVED)
     return _list_version(
@@ -2320,6 +2396,7 @@ async def refresh_tax_documents(
                 )
                 warning = f"{warning} · {note}" if warning else note
             parking_seeded = ensure_manual_issued_parking_transfers(db)
+            prepare_credit_notes_for_reports(db)
             if parking_seeded:
                 note = (
                     f"Se cargaron/actualizaron {parking_seeded} transferencia(s) "
@@ -2343,7 +2420,7 @@ async def refresh_tax_documents(
                 )
                 warning = f"{warning} · {note}" if warning else note
             seeded = ensure_manual_received_boletas(db)
-            repair_received_credit_note_amounts(db)
+            prepare_credit_notes_for_reports(db)
             ensure_received_document_account_mappings_from_catalog(db)
             other_assigned = _backfill_unassigned_received_to_other_expenses(db)
             if other_assigned:

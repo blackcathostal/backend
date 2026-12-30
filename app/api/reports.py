@@ -1067,6 +1067,9 @@ def get_eerr_report(
     month_start = _parse_period(period)
     # Read path only: seeding / CoA sync / paid cutoff belong to Actualizar or startup seed.
     # Running them on every EERR GET made Pagos / Recibidas / Emitidas / EERR feel stuck.
+    from app.api.tax_documents import prepare_credit_notes_for_reports
+
+    prepare_credit_notes_for_reports(db)
     report = _remap_report_categories(
         db, _build_eerr_report_for_month(db, month_start, use_remote=False)
     )
@@ -1089,6 +1092,9 @@ def get_eerr_detail(
 ) -> EerrDetailOut:
     """Drill-down lines for an EERR account or remainder row."""
     month_start = _parse_period(period)
+    from app.api.tax_documents import prepare_credit_notes_for_reports
+
+    prepare_credit_notes_for_reports(db)
     today = date.today()
     month_finish = min(_month_end(month_start), today) if (
         month_start.year == today.year and month_start.month == today.month
@@ -1361,6 +1367,9 @@ def get_eerr_consolidated(
     period_labels = [_period_label(month) for month in months]
 
     # Read path only — heavy ensure_* / seed calls run on Actualizar, not every consolidated GET.
+    from app.api.tax_documents import prepare_credit_notes_for_reports
+
+    prepare_credit_notes_for_reports(db)
 
     cached = load_eerr_month_snapshots(db, period_keys)
     monthly_reports: dict[str, EerrReportOut] = {}

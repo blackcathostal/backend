@@ -288,7 +288,7 @@ def resolve_received_accounting_account_id(
         if (
             total_amount is not None
             and threshold is not None
-            and float(total_amount) > float(threshold)
+            and abs(float(total_amount)) > float(threshold)
             and high_amount_account_id > 0
         ):
             account_id = high_amount_account_id
