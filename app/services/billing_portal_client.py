@@ -12,6 +12,7 @@ from xml.etree import ElementTree as ET
 import httpx
 
 from app.core.config import settings
+from app.services import dte_catalog
 
 SOAP_URL = "https://wss.facturacion.cl/WSDS/wsplano.asmx"
 
@@ -29,7 +30,16 @@ def _parse_amount(value: Any) -> float:
         return 0.0
     if isinstance(value, (int, float)):
         return float(value)
-    text = str(value).strip().replace("$", "").replace(" ", "")
+    text = str(value).strip()
+    if not text:
+        return 0.0
+    # Portal credit notes arrive as accounting negatives: "($ 2.975)".
+    negative = (text.startswith("(") and text.endswith(")")) or text.startswith("-")
+    if text.startswith("(") and text.endswith(")"):
+        text = text[1:-1].strip()
+    if text.startswith("-"):
+        text = text[1:].strip()
+    text = text.replace("$", "").replace(" ", "")
     if not text:
         return 0.0
     if "," in text and "." in text:
@@ -43,14 +53,48 @@ def _parse_amount(value: Any) -> float:
         # Chilean thousands separators: 153.205 → 153205
         text = text.replace(".", "")
     try:
-        return float(text)
+        amount = float(text)
     except ValueError:
         return 0.0
+    return -abs(amount) if negative else amount
 
 
 def _compact_key(value: object) -> str:
     """Normalize ledger headers so 'Monto Total' / 'montoneto' match the same pick()."""
     return re.sub(r"[^0-9a-z]", "", str(value or "").strip().lower())
+
+
+def _sign_credit_note_amounts(
+    total: float,
+    net: float,
+    exempt: float,
+    tax: float,
+    *,
+    doc_type: object = "",
+) -> tuple[float, float, float, float]:
+    """Credit notes reduce the ledger: keep total, net, exempt, and IVA negative."""
+    signed_total = -abs(float(total or 0)) if abs(float(total or 0)) > 0.5 else 0.0
+    net_amount = float(net or 0)
+    exempt_amount = float(exempt or 0)
+    tax_amount = float(tax or 0)
+    if (
+        abs(signed_total) > 0.5
+        and abs(net_amount) <= 0.5
+        and abs(tax_amount) <= 0.5
+        and abs(exempt_amount) <= 0.5
+    ):
+        net_amount, exempt_amount, tax_amount = _derive_net_tax_from_total(
+            signed_total,
+            doc_type=doc_type,
+        )
+    else:
+        if abs(net_amount) > 0.5:
+            net_amount = -abs(net_amount)
+        if abs(exempt_amount) > 0.5:
+            exempt_amount = -abs(exempt_amount)
+        if abs(tax_amount) > 0.5:
+            tax_amount = -abs(tax_amount)
+    return signed_total, net_amount, exempt_amount, tax_amount
 
 
 def _derive_net_tax_from_total(
@@ -335,6 +379,14 @@ class BillingPortalClient:
             exempt_amount=exempt_amount,
             tax_amount=tax_amount,
         )
+        if dte_type_code == dte_catalog.TYPE_CODE_CREDIT_NOTE:
+            total_amount, net_amount, exempt_amount, tax_amount = _sign_credit_note_amounts(
+                total_amount,
+                net_amount,
+                exempt_amount,
+                tax_amount,
+                doc_type=raw_type or dte_type_code,
+            )
         return {
             "dte_type_code": dte_type_code,
             "dte_version_code": dte_version_code,

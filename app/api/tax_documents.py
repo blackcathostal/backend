@@ -41,7 +41,11 @@ from app.services.accounting_concept_map import (
     lodging_income_account,
     pick_account_from_concepts,
 )
-from app.services.billing_portal_client import BillingPortalClient
+from app.services.billing_portal_client import (
+    BillingPortalClient,
+    _parse_amount,
+    _sign_credit_note_amounts,
+)
 from app.services.billing_portal_web import BillingPortalError, BillingPortalWebClient
 from app.services.accounting_classify import classify_document
 from app.services.tax_documents_fetch import TaxDocumentsFetchClient, _split_cl_iva
@@ -390,15 +394,15 @@ def _merge_issued_with_billing_portal(
                     item["raw"] = raw
                 enriched_ruts += 1
         # Prefer portal totals/neto when FNS payment row has no usable amount.
-        if portal and float(item.get("total_amount") or 0) <= 0.5:
+        if portal and abs(float(item.get("total_amount") or 0)) <= 0.5:
             for field in ("total_amount", "net_amount", "tax_amount", "exempt_amount"):
                 portal_amount = float(portal.get(field) or 0)
-                if portal_amount:
+                if abs(portal_amount) > 0.5:
                     item[field] = portal_amount
-        elif portal and float(item.get("net_amount") or 0) <= 0.5:
+        elif portal and abs(float(item.get("net_amount") or 0)) <= 0.5:
             for field in ("net_amount", "tax_amount", "exempt_amount"):
                 portal_amount = float(portal.get(field) or 0)
-                if portal_amount:
+                if abs(portal_amount) > 0.5:
                     item[field] = portal_amount
         merged.append(item)
 
@@ -747,6 +751,108 @@ def _resolve_accounting_account_id(db: Session, item: dict) -> int | None:
     return int(account.id) if account is not None else None
 
 
+def _raw_json_dict(row: TaxDocuments) -> dict:
+    raw = row.raw_json
+    if isinstance(raw, dict):
+        return raw
+    text = str(raw or "").strip()
+    if not text:
+        return {}
+    try:
+        payload = json.loads(text)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _is_credit_note_row(row: TaxDocuments) -> bool:
+    code = ""
+    name = ""
+    if row.dte_type is not None:
+        code = str(row.dte_type.code or "").strip()
+        name = str(row.dte_type.name or "").strip().lower()
+    if code == dte_catalog.TYPE_CODE_CREDIT_NOTE:
+        return True
+    return "credito" in name.replace("é", "e") or "credit" in name
+
+
+def _item_is_credit_note(item: dict) -> bool:
+    hint = (
+        item.get("dte_type_code")
+        or item.get("doc_type")
+        or ((item.get("raw") or {}) if isinstance(item.get("raw"), dict) else {}).get("tipo")
+        or ""
+    )
+    return dte_catalog._alias_type_code(hint) == dte_catalog.TYPE_CODE_CREDIT_NOTE
+
+
+def _portal_amount_from_raw(row: TaxDocuments) -> tuple[float, float, float, float]:
+    raw = _raw_json_dict(row)
+    nested = raw.get("raw") if isinstance(raw.get("raw"), dict) else {}
+    payload = {**nested, **raw}
+
+    def pick(*keys: str) -> object:
+        for key in keys:
+            if payload.get(key) not in (None, ""):
+                return payload.get(key)
+        return None
+
+    total = _parse_amount(pick("montototal", "monto_total", "total", "importe"))
+    net = _parse_amount(pick("montoneto", "monto_neto", "neto", "subtotal"))
+    exempt = _parse_amount(pick("montoexento", "monto_exento", "exento"))
+    tax = _parse_amount(pick("montoiva", "monto_iva", "iva"))
+    return total, net, exempt, tax
+
+
+def repair_received_credit_note_amounts(db: Session) -> int:
+    """Fill $0 received credit notes from portal raw totals and store them negative."""
+    received_id = dte_catalog.version_id_by_code(db, dte_catalog.VERSION_CODE_RECEIVED)
+    credit_id = dte_catalog.type_id_by_code(db, dte_catalog.TYPE_CODE_CREDIT_NOTE)
+    if received_id is None or credit_id is None:
+        return 0
+    rows = (
+        db.query(TaxDocuments)
+        .options(joinedload(TaxDocuments.dte_type))
+        .filter(
+            TaxDocuments.dte_version_id == int(received_id),
+            TaxDocuments.dte_type_id == int(credit_id),
+        )
+        .all()
+    )
+    changed = 0
+    for row in rows:
+        raw_total, raw_net, raw_exempt, raw_tax = _portal_amount_from_raw(row)
+        current_total = float(row.total_amount or 0)
+        source_total = raw_total if abs(raw_total) > 0.5 else current_total
+        if abs(source_total) <= 0.5:
+            continue
+        source_net = raw_net if abs(current_total) <= 0.5 else float(row.net_amount or 0)
+        source_exempt = raw_exempt if abs(current_total) <= 0.5 else float(row.exempt_amount or 0)
+        source_tax = raw_tax if abs(current_total) <= 0.5 else float(row.tax_amount or 0)
+        signed_total, signed_net, signed_exempt, signed_tax = _sign_credit_note_amounts(
+            source_total,
+            source_net,
+            source_exempt,
+            source_tax,
+            doc_type=(row.dte_type.code if row.dte_type is not None else "") or "",
+        )
+        if (
+            abs(current_total - signed_total) <= 0.5
+            and abs(float(row.net_amount or 0) - signed_net) <= 0.5
+            and abs(float(row.exempt_amount or 0) - signed_exempt) <= 0.5
+            and abs(float(row.tax_amount or 0) - signed_tax) <= 0.5
+        ):
+            continue
+        row.total_amount = signed_total
+        row.net_amount = signed_net
+        row.exempt_amount = signed_exempt
+        row.tax_amount = signed_tax
+        changed += 1
+    if changed:
+        db.commit()
+    return changed
+
+
 def _serialize_doc(row: TaxDocuments, *, company_name: str = "") -> TaxDocumentOut:
     item = TaxDocumentOut.model_validate(row)
     item.has_pdf = _has_pdf(row)
@@ -782,6 +888,27 @@ def _serialize_doc(row: TaxDocuments, *, company_name: str = "") -> TaxDocumentO
         item.net_amount = net
         item.exempt_amount = exempt
         item.tax_amount = tax
+    if _is_credit_note_row(row):
+        total = float(item.total_amount or 0)
+        net = float(item.net_amount or 0)
+        exempt = float(item.exempt_amount or 0)
+        tax = float(item.tax_amount or 0)
+        if abs(total) <= 0.5:
+            raw_total, raw_net, raw_exempt, raw_tax = _portal_amount_from_raw(row)
+            if abs(raw_total) > 0.5:
+                total, net, exempt, tax = raw_total, raw_net, raw_exempt, raw_tax
+        if abs(total) > 0.5:
+            signed_total, signed_net, signed_exempt, signed_tax = _sign_credit_note_amounts(
+                total,
+                net,
+                exempt,
+                tax,
+                doc_type=item.dte_type_code or item.dte_type_name or "",
+            )
+            item.total_amount = signed_total
+            item.net_amount = signed_net
+            item.exempt_amount = signed_exempt
+            item.tax_amount = signed_tax
     return item
 
 
@@ -1084,6 +1211,20 @@ def _upsert_docs(
             continue
 
         total_amount = float(item.get("total_amount") or 0)
+        if abs(total_amount) <= 0.5:
+            raw_payload = item.get("raw") if isinstance(item.get("raw"), dict) else {}
+            total_amount = _parse_amount(
+                raw_payload.get("montototal")
+                or raw_payload.get("monto_total")
+                or raw_payload.get("total")
+                or 0
+            )
+        if (
+            version_id == received_id
+            and abs(total_amount) > 0.5
+            and _item_is_credit_note(item)
+        ):
+            total_amount = -abs(total_amount)
         # Issued already imported with same date + same business amount → keep.
         # For USD Cobros: compare original US$ monto (not CLP). FX rate changes alone
         # must not rewrite; only a different USD amount re-enters with the new rate.
@@ -1179,6 +1320,17 @@ def _upsert_docs(
             exempt_amount=exempt_amount,
             tax_amount=tax_amount,
         )
+        if version_id == received_id and (
+            _item_is_credit_note(item)
+            or dte_catalog._alias_type_code(doc_type_hint) == dte_catalog.TYPE_CODE_CREDIT_NOTE
+        ):
+            total_amount, net_amount, exempt_amount, tax_amount = _sign_credit_note_amounts(
+                total_amount,
+                net_amount,
+                exempt_amount,
+                tax_amount,
+                doc_type=doc_type_hint,
+            )
         row.net_amount = net_amount
         row.exempt_amount = exempt_amount
         row.tax_amount = tax_amount
@@ -1490,7 +1642,9 @@ def list_received(
     db: Session = Depends(get_db),
     _: Users = Depends(get_current_user),
 ) -> TaxDocumentListResult:
-    # Read-only list. Manual boletas + October paid cutoff run on Actualizar / seed — not every GET.
+    # Manual boletas + October paid cutoff run on Actualizar / seed — not every GET.
+    # Credit-note $0 rows are repaired here so Recibidas shows the parsed negative amount.
+    repair_received_credit_note_amounts(db)
     start, end = _default_range()
     version_id = dte_catalog.version_id_from_raw(db, dte_catalog.VERSION_CODE_RECEIVED)
     return _list_version(
@@ -2189,6 +2343,7 @@ async def refresh_tax_documents(
                 )
                 warning = f"{warning} · {note}" if warning else note
             seeded = ensure_manual_received_boletas(db)
+            repair_received_credit_note_amounts(db)
             ensure_received_document_account_mappings_from_catalog(db)
             other_assigned = _backfill_unassigned_received_to_other_expenses(db)
             if other_assigned:

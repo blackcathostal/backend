@@ -61,8 +61,15 @@ def list_received_document_report(
     if not str(supplier or "").strip():
         raise ValueError("Selecciona un proveedor.")
 
-    from app.api.tax_documents import _default_range, _parse_bound, _serialize_doc, _supplier_name_map
+    from app.api.tax_documents import (
+        _default_range,
+        _parse_bound,
+        _serialize_doc,
+        _supplier_name_map,
+        repair_received_credit_note_amounts,
+    )
 
+    repair_received_credit_note_amounts(db)
     start, end = _default_range()
     date_from = _parse_bound(from_date, fallback=start)
     date_to = _parse_bound(to_date, fallback=end)

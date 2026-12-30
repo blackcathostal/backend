@@ -608,14 +608,14 @@ class BillingPortalWebClient:
                     "pdf_data": raw.get("pdf_data") or "",
                 }
                 doc = normalizer._normalize_doc(payload, direction=direction)
-                if not doc["total_amount"] and raw.get("montototal") is not None:
+                if abs(float(doc.get("total_amount") or 0)) <= 0.5 and raw.get("montototal") is not None:
                     doc["total_amount"] = _parse_amount(raw.get("montototal"))
                 month_docs.append(doc)
 
             # HTML grid often has rows with empty TOTAL (e.g. some exentas). Prefer Excel
             # when the month has no rows or every row lacks a usable total.
             need_excel = (not month_docs) or all(
-                not float(doc.get("total_amount") or 0) for doc in month_docs
+                abs(float(doc.get("total_amount") or 0)) <= 0.5 for doc in month_docs
             )
             if need_excel:
                 html = self._search_month(

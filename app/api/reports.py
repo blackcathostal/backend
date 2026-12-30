@@ -250,6 +250,13 @@ def _received_gross_and_net_by_account_id(
         account_id = int(row.accounting_account_id)
         gross = float(row.total_amount or 0)
         liquid = _doc_liquid_amount(row)
+        type_code = ""
+        if row.dte_type is not None:
+            type_code = str(row.dte_type.code or "").strip()
+        # Received credit notes reduce expenses in the hostel's favor.
+        if type_code == dte_catalog.TYPE_CODE_CREDIT_NOTE and abs(gross) > 0.5:
+            gross = -abs(gross)
+            liquid = -abs(liquid)
         prev_gross, prev_liquid = totals.get(account_id, (0.0, 0.0))
         totals[account_id] = (prev_gross + gross, prev_liquid + liquid)
     return totals
