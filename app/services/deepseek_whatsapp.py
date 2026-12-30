@@ -1353,11 +1353,35 @@ def _looks_like_volunteer(text: str) -> bool:
     return bool(_VOLUNTEER_RE.search(text or ""))
 
 
+def _looks_like_guest_providing_document(text: str) -> bool:
+    """True when the guest is giving their own RUT/passport, not asking about the rule."""
+    sample = (text or "").strip()
+    if not sample or not _DOC_ID_RE.search(sample):
+        return False
+    if re.search(
+        r"\b(mi|mis)\s+(pasaporte|rut|c[eé]dula|dni|carnet|documento)\b",
+        sample,
+        re.IGNORECASE,
+    ):
+        return True
+    # "Pasaporte 1212121", "RUT 12.345.678-9" — the value must contain a digit.
+    return bool(
+        re.search(
+            r"\b(pasaporte|rut|c[eé]dula|dni|carnet)\b[\s:.#-]*[A-Z0-9.\-]*\d[A-Z0-9.\-]*",
+            sample,
+            re.IGNORECASE,
+        )
+    )
+
+
 def _looks_like_doc_id_question(text: str) -> bool:
     sample = (text or "").strip()
     if not sample:
         return False
     if not _DOC_ID_RE.search(sample):
+        return False
+    # A booking form answer ("Pasaporte 1212121") must reach the booking flow.
+    if _looks_like_guest_providing_document(sample):
         return False
     # Birthday FAQ already covers cédula for that benefit; other ID asks → WhatsApp.
     if re.search(r"cumplea[nñ]os|birthday|fans?", sample, re.IGNORECASE):

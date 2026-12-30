@@ -29,6 +29,8 @@ THREAD_FILE = settings.uploads_dir / "cache" / "whatsapp_bot_threads.json"
 SEEN_FILE = settings.uploads_dir / "cache" / "whatsapp_bot_seen.json"
 HANDOFF_FILE = settings.uploads_dir / "cache" / "whatsapp_handoff_alerts.json"
 MAX_THREAD_TURNS = 24
+MAX_STORED_THREAD_TURNS = 400
+THREAD_HISTORY_DAYS = 10
 DEBOUNCE_SECONDS = 2.5
 
 _debounce_tasks: dict[str, asyncio.Task[Any]] = {}
@@ -414,7 +416,7 @@ def append_thread_turn(
     if clean_images:
         turn_entry["image_urls"] = clean_images
     turns.append(turn_entry)
-    turns = turns[-MAX_THREAD_TURNS:]
+    turns = _trim_stored_turns(turns)
     row["turns"] = turns
     row["updated_at"] = now
     if resolved_sender == "human":
@@ -444,6 +446,43 @@ def _takeover_active(row: dict[str, Any]) -> bool:
         started_at = started_at.replace(tzinfo=timezone.utc)
     elapsed = (datetime.now(timezone.utc) - started_at).total_seconds()
     return elapsed < hours * 3600
+
+
+def _trim_stored_turns(turns: list[Any]) -> list[Any]:
+    """Keep the last 10 days of a chat so the admin can review tangled replies."""
+    from datetime import timedelta
+
+    cutoff = datetime.now(timezone.utc) - timedelta(days=THREAD_HISTORY_DAYS)
+    kept: list[Any] = []
+    for turn in turns:
+        if not isinstance(turn, dict):
+            continue
+        stamp = str(turn.get("created_at") or "").strip()
+        if stamp:
+            try:
+                created = datetime.fromisoformat(stamp)
+            except ValueError:
+                created = None
+            if created is not None:
+                if created.tzinfo is None:
+                    created = created.replace(tzinfo=timezone.utc)
+                if created < cutoff:
+                    continue
+        kept.append(turn)
+    return kept[-MAX_STORED_THREAD_TURNS:]
+
+
+def pause_bot_for_handoff(phone: str) -> None:
+    """Silence CatBot after it hands the chat to a person."""
+    key = normalize_wa_phone(phone)
+    if not key:
+        return
+    store = _load_threads()
+    row = dict(store.get(key)) if isinstance(store.get(key), dict) else {}
+    row["human_takeover_at"] = _now_iso()
+    row["updated_at"] = row.get("updated_at") or _now_iso()
+    store[key] = row
+    _save_threads(store)
 
 
 def human_takeover_active(phone: str) -> bool:
@@ -1188,6 +1227,8 @@ async def run_auto_reply(phone: str) -> dict[str, Any]:
                 bot_message=message,
                 reason=str(decision.get("reason") or "human_handoff"),
             )
+            # Stop answering follow-ups ("¿Dónde?", "ya te dije") after the handoff.
+            pause_bot_for_handoff(key)
 
         images_sent = len(sent_image_urls)
 
