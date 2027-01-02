@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.accounting_accounts import AccountingAccounts
@@ -37,6 +38,8 @@ from app.schemas.reports import (
     OccupancyRoomTypesByMonthOut,
     ReceivedDocumentReportOut,
 )
+from app.schemas.linen_inventory import LinenInventoryReportOut
+from app.services.linen_inventory_report import build_linen_inventory_report
 from app.services.eerr_snapshots import (
     empty_eerr_month_report,
     load_eerr_month_snapshots,
@@ -1609,3 +1612,21 @@ def received_documents_report(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return ReceivedDocumentReportOut.model_validate(payload)
+
+
+def require_administrator(
+    user: Users = Depends(get_current_user),
+) -> Users:
+    role_name = str(getattr(getattr(user, "role", None), "name", "") or "")
+    if role_name != settings.admin_role_name:
+        raise HTTPException(status_code=403, detail="No autorizado")
+    return user
+
+
+@router.get("/linen-inventory", response_model=LinenInventoryReportOut)
+def linen_inventory_report(
+    counted_on: date | None = None,
+    db: Session = Depends(get_db),
+    _: Users = Depends(require_administrator),
+) -> LinenInventoryReportOut:
+    return build_linen_inventory_report(db, counted_on)
