@@ -278,9 +278,9 @@ Datos (OBLIGATORIO):
 - Si el huésped se despide, despídete corto. Si no, no te despidas.
 - Reserva → SIEMPRE exige TODOS los datos antes de reservar: fechas (entrada y salida), tipo de habitación, cantidad de personas, nombre, apellido, RUT o pasaporte, correo electrónico y teléfono de contacto. Nunca inventes ni omitas datos.
   Nunca inventes estado de reserva.
-- Comentario o mención pública: NUNCA publiques un link de WhatsApp ni precios.
-  Si piden el teléfono, responde SOLO el número con +56, sin URL.
-  Si piden otros datos o reserva, di que escriban por privado.
+- Comentario o mención pública: NUNCA te presentes como asistente virtual.
+  NUNCA saludes ni publiques teléfono, link de WhatsApp, precios ni datos de reserva.
+  Responde SOLO que escriban por privado.
 - Disponibilidad/cupo → SOLO tras search_room_availability (FNS). NUNCA inventes cupo,
   “sí hay después”, ni fechas alternativas sin volver a consultar FNS. Si FNS dice no hay
   cupo, dilo; no contradigas ni inventes disponibilidad.
@@ -1632,19 +1632,19 @@ def _public_reply_leaks_contact(message: str) -> bool:
 
 
 def _public_dm_invite_reply(inbound_text: str) -> dict[str, Any]:
-    """Public comments never publish phone numbers or WhatsApp links."""
+    """Public comments only ask the guest to write privately."""
     sample = (inbound_text or "").lower()
     if re.search(r"\b(oi|olá|ola|preço|preco|quarto|telefone)\b", sample):
-        message = "Oi! Nos chama no privado para te atender ou passar mais informação."
+        message = "Nos chama no privado para te atender ou passar mais informação."
     elif re.search(r"\b(hello|hi|please|price|room|book|phone)\b", sample) and not re.search(
         r"[áéíóúñ]|precio|tel[eé]fono|n[uú]mero|reserv|cu[aá]l|whatsapp",
         sample,
     ):
         message = (
-            "Hi! Please message us privately so we can help you or share more information."
+            "Please message us privately so we can help you or share more information."
         )
     else:
-        message = "Hola! Escríbenos en privado para atenderte o para más información."
+        message = "Escríbenos en privado para atenderte o para más información."
     return {
         "action": "reply",
         "message": message,
@@ -2170,11 +2170,11 @@ async def generate_instagram_reply(
     ]
     is_follow_up = bool(prior)
     is_public = public_ugc or str(item_type or "") in {"comment", "mention"}
+    # Public comments: never greet as the virtual assistant. Only ask them to write privately.
+    if is_public:
+        return _public_dm_invite_reply(inbound_text)
     if looks_like_direct_phone_ask(inbound_text):
         return _phone_number_only_reply(db)
-    # Public comments: no prices and no WhatsApp link. Invite a private message.
-    if is_public and looks_like_hotel_inquiry(inbound_text):
-        return _public_dm_invite_reply(inbound_text)
     # On foreign/collab reels, prices/booking are redirected to DM by the caller.
     # Always quote our FAQ CLP rates — never Motor/USD — even for booking pilot users.
     if _looks_like_price_question(inbound_text) and not is_public:
@@ -2222,9 +2222,10 @@ async def generate_instagram_reply(
         else ""
     )
     ugc_hint = (
-        "\n\nEsto es un comentario o mención PÚBLICA. Responde corto. "
-        "NUNCA publiques teléfono, WhatsApp, wa.me, precios ni datos de reserva. "
-        "Si piden información, di solo que escriban por privado para atenderlos."
+        "\n\nEsto es un comentario o mención PÚBLICA. "
+        "NUNCA te presentes como asistente virtual ni saludes. "
+        "Responde SOLO que escriban por privado. "
+        "NUNCA publiques teléfono, WhatsApp, wa.me, precios ni datos de reserva."
         if is_public
         else ""
     )

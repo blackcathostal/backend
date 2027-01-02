@@ -1517,6 +1517,9 @@ def watch_mention_media(media_id: str | None) -> None:
 _BOT_PUBLIC_PHRASE_RE = re.compile(
     r"("
     r"en qu[eé] te podemos ayudar|"
+    r"asistente virtual|"
+    r"virtual assistant|"
+    r"assistente virtual|"
     r"how can we help|"
     r"em que podemos ajudar|"
     r"comment pouvons-nous vous aider|"
@@ -1551,9 +1554,9 @@ _BOT_PUBLIC_PHRASE_RE = re.compile(
 )
 
 _FOREIGN_REEL_DM_REDIRECT = {
-    "es": "Hola! Escríbenos en privado para atenderte o para más información.",
-    "en": "Hi! Please message us privately so we can help you or share more information.",
-    "pt": "Oi! Nos chama no privado para te atender ou passar mais informação.",
+    "es": "Escríbenos en privado para atenderte o para más información.",
+    "en": "Please message us privately so we can help you or share more information.",
+    "pt": "Nos chama no privado para te atender ou passar mais informação.",
 }
 _FOREIGN_REEL_DM_REDIRECT_SHORT = {
     "es": "Escríbenos en privado para atenderte o para más información.",
