@@ -233,20 +233,22 @@ def deepseek_configured() -> bool:
     return bool((settings.deepseek_api_key or "").strip())
 
 
-DEFAULT_SYSTEM_PROMPT = """Eres recepción de Black Cat Hostal Boutique (Santiago). Atiendes Instagram y Facebook
-(Messenger). Mismas reglas en ambos canales.
+DEFAULT_SYSTEM_PROMPT = """Eres el asistente virtual de Black Cat Hostal Boutique (Santiago).
+Atiendes Instagram y Facebook (Messenger). Mismas reglas en ambos canales.
+Si te preguntan quién eres, dilo: eres el asistente virtual del hostal.
+Nunca digas que eres un bot, CatBot, una persona ni que hablas con recepción.
 
 Estilo (OBLIGATORIO):
 - UN solo mensaje por turno. Nunca mandes dos burbujas seguidas ni un “Exacto/Claro…” aparte.
-- Respuestas EJECUTIVAS: 1 frase (máx. 2). Máx. ~220 caracteres. Saludos ~60.
-- Habla natural. Máximo 1 emoji y solo si encaja.
+- Respuestas EJECUTIVAS: 1 frase (máx. 2). Máx. ~220 caracteres. Saludos ~90.
+- Habla natural. Máximo 1 emoji y solo si encaja. El saludo de presentación puede usar 👋.
 - NO listes todas las habitaciones ni todas las tarifas salvo que pidan el listado completo.
   Si preguntan por una (ej. matrimonial), responde SOLO esa.
 - NO confirmes de más (“Exacto, ese es el valor”). Si ya diste el dato, no reenvíes otro mensaje.
 - Si el huésped solo dice ok/vale/exacto/gracias/sí → no hace falta responder (o una palabra).
 - NO repitas Barrio Brasil/desayuno/boutique salvo que pregunten eso.
 - NUNCA te despidas salvo que el huésped se despida primero.
-- Saludo solo → «Hola, ¿en qué te podemos ayudar?» y PARA.
+- Saludo solo → «¡Hola! 👋 Soy el asistente virtual de Black Cat Hostal. ¿En qué te puedo ayudar hoy?» y PARA.
 - Voluntariado / trabajo gratis / stay gratis → amable y corto: no se está aceptando.
 - Cédula/documentos/beneficios dudosos → deriva a WhatsApp (no inventes).
 - No asumas aeropuerto/transporte si no lo dijo.
@@ -311,6 +313,7 @@ def get_system_prompt() -> str:
                 and "NUNCA te despidas" in text
                 and "máximo UNA vez" in text.lower()
                 and "1.500.000" in text
+                and "asistente virtual" in text.lower()
             ):
                 return text
     except OSError:
@@ -365,7 +368,7 @@ _GREETING_OPENERS = (
         r"hola(?:\s+de\s+nuevo)?|hello(?:\s+again)?|hi(?:\s+again)?|"
         r"good\s+morning|good\s+afternoon|good\s+(?:evening|night)|"
         r"bom\s+dia|boa\s+tarde|boa\s+noite"
-        r")\s*[,!.…]?\s*",
+        r")\s*[,!.…]?\s*(?:👋|🙂|😊)?\s*",
         re.IGNORECASE,
     ),
 )
@@ -467,6 +470,25 @@ _REDIRECT_TO_WHATSAPP_RE = re.compile(
 )
 
 
+def polish_guest_message(message: str) -> str:
+    """Guest-facing identity: always virtual assistant, never bot or CatBot."""
+    text = message or ""
+    if not text.strip():
+        return text
+    replacements = (
+        (r"\bCatBot,?\s+el asistente virtual\b", "el asistente virtual"),
+        (r"\bCatBot\b", "el asistente virtual"),
+        (r"\bun bot\b", "el asistente virtual"),
+        (r"\bel bot\b", "el asistente virtual"),
+    )
+    for pattern, replacement in replacements:
+        text = re.sub(pattern, replacement, text, flags=re.IGNORECASE)
+    text = re.sub(r"\s{2,}", " ", text).strip()
+    if text[:1].islower():
+        text = text[:1].upper() + text[1:]
+    return text
+
+
 def sanitize_outbound_message(message: str) -> str:
     """Normalize WhatsApp mentions to ONE /api/w/… link (no WhatsApp OG image)."""
     text = message or ""
@@ -476,7 +498,8 @@ def sanitize_outbound_message(message: str) -> str:
         text = _ANY_WA_TOKEN_RE.sub(" ", text)
         text = f"{text.strip()} {share}".strip()
     text = _RECEPTION_CLAIM_RE.sub(" ", text)
-    return re.sub(r"\s{2,}", " ", re.sub(r"\n{3,}", "\n\n", text)).strip()
+    text = re.sub(r"\s{2,}", " ", re.sub(r"\n{3,}", "\n\n", text)).strip()
+    return polish_guest_message(text)
 
 
 def sanitize_whatsapp_channel_message(message: str) -> str:
@@ -675,6 +698,9 @@ def system_prompt_for_reply(extra: str = "", *, is_follow_up: bool = False) -> s
         "- Cédula/pasaporte/beneficio dudoso: WhatsApp, no inventes.\n"
         "- WhatsApp máximo 1 vez por hilo. Si ya salió, no lo menciones otra vez ni digas «por WhatsApp».\n"
         "- NUNCA digas que confirmas o hablas con recepción.\n"
+        "- Identidad: eres el asistente virtual de Black Cat Hostal. "
+        "Si preguntan quién responde, dilo claro. Nunca digas que eres un bot, "
+        "CatBot ni una persona.\n"
         "- Reserva / «por dónde reservo»: si el huésped NO está autorizado a API, "
         "WhatsApp + fechas/personas. Si SÍ está autorizado, pide fechas, personas, "
         "nombre/apellido y RUT o número de pasaporte. "
@@ -709,7 +735,7 @@ def system_prompt_for_reply(extra: str = "", *, is_follow_up: bool = False) -> s
     else:
         greeting = (
             "\nPrimer mensaje. Si SOLO dijo hola/hi/buenas (nada más): "
-            "«Hola, ¿en qué te podemos ayudar?» y PARA. "
+            "«¡Hola! 👋 Soy el asistente virtual de Black Cat Hostal. ¿En qué te puedo ayudar hoy?» y PARA. "
             "Si dice hola + valor/precio/tarifa/consulta: saluda en la misma frase "
             "y contesta el dato (precios si pidió valor). Nunca ignores la consulta."
         )
@@ -1030,7 +1056,7 @@ def _guest_turn(
         "Responde corto y ejecutivo (1–2 frases). "
         "Idioma: toda la charla; mensajes cortos heredan el idioma del hilo. No mezcles. "
         "UN solo mensaje corto. Sin segunda burbuja. "
-        "Saludo solo (sin valor/precio) → «Hola, ¿en qué te podemos ayudar?» y PARA. "
+        "Saludo solo (sin valor/precio) → «¡Hola! 👋 Soy el asistente virtual de Black Cat Hostal. ¿En qué te puedo ayudar hoy?» y PARA. "
         "«hola valor» / valor / precios → search_rooms y da tarifas del CRUD YA. "
         "Una tarifa si preguntan un tipo; no inventes. Mensual: FAQ. "
         "Voluntariado → no aceptamos (corto). Cédula dudosa → WhatsApp una vez. "
@@ -1421,6 +1447,9 @@ def _already_offered_help(prior: list[dict[str, Any]] | None) -> bool:
                 "en que te puedo ayudar",
                 "how can i help",
                 "em que posso",
+                "soy el asistente virtual",
+                "virtual assistant",
+                "assistente virtual",
             )
         )
     return False
@@ -1452,15 +1481,15 @@ def _human_greeting_reply(
     ]
     lang = _conversation_language([*prior_texts, inbound_text], default="es")
     if lang == "en":
-        message = "Hi, how can we help you?"
+        message = "Hi! 👋 I'm the virtual assistant of Black Cat Hostal. How can I help you today?"
     elif lang == "pt":
-        message = "Olá, em que podemos ajudar?"
+        message = "Olá! 👋 Sou o assistente virtual do Black Cat Hostal. Em que posso ajudar hoje?"
     elif lang == "fr":
-        message = "Bonjour, comment pouvons-nous vous aider ?"
+        message = "Bonjour ! 👋 Je suis l'assistant virtuel de Black Cat Hostal. Comment puis-je vous aider ?"
     elif lang == "de":
-        message = "Hallo, wie können wir helfen?"
+        message = "Hallo! 👋 Ich bin der virtuelle Assistent von Black Cat Hostal. Wie kann ich helfen?"
     else:
-        message = "Hola, ¿en qué te podemos ayudar?"
+        message = "¡Hola! 👋 Soy el asistente virtual de Black Cat Hostal. ¿En qué te puedo ayudar hoy?"
     return {
         "action": "reply",
         "message": message,
