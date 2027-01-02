@@ -318,6 +318,7 @@ ACTIVE_ROLES = {
     "Comunicador": "Communications-focused access",
     "Recursos Humanos": "Human resources only",
     "Recepcionista": "Reception fills weekly linen inventory only",
+    "Mucama": "Housekeeping fills weekly linen inventory only",
 }
 
 REMOVED_ROLE_NAMES = frozenset({"admin", "editor", "viewer"})
@@ -334,6 +335,8 @@ COMMUNICATOR_PERMISSION_CODES = frozenset(
 HUMAN_RESOURCES_PERMISSION_CODES = frozenset({"human_resources"})
 
 RECEPTIONIST_PERMISSION_CODES = frozenset({"linen_inventory"})
+
+HOUSEKEEPING_PERMISSION_CODES = frozenset({"linen_inventory"})
 
 DEFAULT_APP_PASSWORD = "123456"
 
@@ -385,10 +388,12 @@ def seed_database(db: Session) -> None:
     sync_role_permissions(role_by_name["Comunicador"], COMMUNICATOR_PERMISSION_CODES)
     sync_role_permissions(role_by_name["Recursos Humanos"], HUMAN_RESOURCES_PERMISSION_CODES)
     sync_role_permissions(role_by_name["Recepcionista"], RECEPTIONIST_PERMISSION_CODES)
+    sync_role_permissions(role_by_name["Mucama"], HOUSEKEEPING_PERMISSION_CODES)
 
     admin_role = role_by_name["Administrador"]
     communicator_role = role_by_name["Comunicador"]
     human_resources_role = role_by_name["Recursos Humanos"]
+    housekeeping_role = role_by_name["Mucama"]
 
     # Move users off removed legacy roles, then delete those roles.
     removed_roles = db.query(Roles).filter(Roles.name.in_(REMOVED_ROLE_NAMES)).all()
@@ -445,6 +450,12 @@ def seed_database(db: Session) -> None:
         email="hr@blackcathostal.com",
         full_name="Recursos Humanos",
         role=human_resources_role,
+        password=DEFAULT_APP_PASSWORD,
+    )
+    upsert_user(
+        email="mucama@blackcathostal.com",
+        full_name="Mucama",
+        role=housekeeping_role,
         password=DEFAULT_APP_PASSWORD,
     )
 
