@@ -298,6 +298,7 @@ DEFAULT_SIDEBAR_PERMISSIONS = (
     ("track", "Track", "track", "Tax documents Track section"),
     ("reports", "Informes", "reports", "Reports section"),
     ("human_resources", "Recursos humanos", "human_resources", "Human resources section"),
+    ("linen_inventory", "Inventario de lencería", "linen_inventory", "Weekly linen inventory"),
     ("sliders", "Sliders", "sliders", "Sliders section"),
     ("rooms", "Habitaciones", "rooms", "Rooms section"),
     ("services", "Servicios", "services", "Services section"),
@@ -316,6 +317,7 @@ ACTIVE_ROLES = {
     "Administrador": "Full access to the administration panel",
     "Comunicador": "Communications-focused access",
     "Recursos Humanos": "Human resources only",
+    "Recepcionista": "Reception fills weekly linen inventory only",
 }
 
 REMOVED_ROLE_NAMES = frozenset({"admin", "editor", "viewer"})
@@ -330,6 +332,8 @@ COMMUNICATOR_PERMISSION_CODES = frozenset(
 )
 
 HUMAN_RESOURCES_PERMISSION_CODES = frozenset({"human_resources"})
+
+RECEPTIONIST_PERMISSION_CODES = frozenset({"linen_inventory"})
 
 DEFAULT_APP_PASSWORD = "123456"
 
@@ -380,6 +384,7 @@ def seed_database(db: Session) -> None:
     sync_role_permissions(role_by_name["Administrador"], all_permission_codes)
     sync_role_permissions(role_by_name["Comunicador"], COMMUNICATOR_PERMISSION_CODES)
     sync_role_permissions(role_by_name["Recursos Humanos"], HUMAN_RESOURCES_PERMISSION_CODES)
+    sync_role_permissions(role_by_name["Recepcionista"], RECEPTIONIST_PERMISSION_CODES)
 
     admin_role = role_by_name["Administrador"]
     communicator_role = role_by_name["Comunicador"]
@@ -701,6 +706,10 @@ def seed_database(db: Session) -> None:
         from app.services.payment_catalog import ensure_payment_catalogs
 
         ensure_payment_catalogs(db)
+        from app.services.linen_inventory import ensure_linen_inventory_catalog
+
+        ensure_linen_inventory_catalog(db)
+        db.commit()
         from app.api.tax_documents import _mark_received_through_cutoff_paid
 
         _mark_received_through_cutoff_paid(db)

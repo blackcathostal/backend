@@ -1,0 +1,66 @@
+{
+  "counts": [
+    {
+      "counted_on": "2026-11-13",
+      "quantities": {
+        "sheet_1_5_plain": 98,
+        "sheet_1_5_fitted": 70,
+        "sheet_queen_plain": 21,
+        "sheet_queen_fitted": 7,
+        "sheet_king_plain": 51,
+        "sheet_king_fitted": 32,
+        "bedspread_1_5": 68,
+        "bedspread_queen": 13,
+        "bedspread_king": 26,
+        "pillowcase_short_white": 100,
+        "pillowcase_long_white": 66,
+        "pillowcase_short_black": 23,
+        "pillowcase_long_black": 2,
+        "pillowcase_gray": 21,
+        "pillowcase_beige": 13,
+        "towel_white_large": 90,
+        "towel_white_hand": 30,
+        "towel_red": 10,
+        "towel_blue": 10,
+        "towel_green": 9,
+        "towel_gray": 18,
+        "bath_mat": 30,
+        "blanket_orange": 44,
+        "blanket_brown": 16,
+        "pillowcase_short_turquoise": 4,
+        "pillowcase_green": 4
+      }
+    },
+    {
+      "counted_on": "2026-12-17",
+      "quantities": {
+        "sheet_1_5_plain": 92,
+        "sheet_1_5_fitted": 65,
+        "sheet_queen_plain": 22,
+        "sheet_queen_fitted": 7,
+        "sheet_king_plain": 47,
+        "sheet_king_fitted": 30,
+        "bedspread_1_5": 68,
+        "bedspread_queen": 13,
+        "bedspread_king": 26,
+        "pillowcase_short_white": 93,
+        "pillowcase_long_white": 80,
+        "pillowcase_short_black": 28,
+        "pillowcase_long_black": 2,
+        "pillowcase_gray": 24,
+        "pillowcase_beige": 12,
+        "towel_white_large": 79,
+        "towel_white_hand": 25,
+        "towel_red": 10,
+        "towel_blue": 10,
+        "towel_green": 5,
+        "towel_gray": 11,
+        "bath_mat": 29,
+        "blanket_orange": 44,
+        "blanket_brown": 15,
+        "pillowcase_short_turquoise": 4,
+        "pillowcase_green": 4
+      }
+    }
+  ]
+}

@@ -14,6 +14,7 @@ from app.api import (
     google_review_invites,
     health,
     human_resources,
+    linen_inventory,
     inquiries,
     instagram,
     items,
@@ -72,6 +73,7 @@ api_router.include_router(issued_document_account_mappings.router)
 api_router.include_router(received_document_account_mappings.router)
 api_router.include_router(reports.router)
 api_router.include_router(human_resources.router)
+api_router.include_router(linen_inventory.router)
 api_router.include_router(tax_documents.router, prefix="/tax-documents")
 # Legacy path for older admin builds
 api_router.include_router(tax_documents.router, prefix="/accounting-track")

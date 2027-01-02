@@ -1,0 +1,29 @@
+from datetime import date
+
+from pydantic import BaseModel, Field
+
+
+class LinenInventoryLineOut(BaseModel):
+    linen_item_id: int
+    code: str = ""
+    name: str = ""
+    category: str = ""
+    previous_quantity: int | None = None
+    quantity: int | None = None
+
+
+class LinenInventoryOut(BaseModel):
+    counted_on: date
+    previous_counted_on: date | None = None
+    dates: list[date] = Field(default_factory=list)
+    lines: list[LinenInventoryLineOut] = Field(default_factory=list)
+
+
+class LinenInventoryLineIn(BaseModel):
+    linen_item_id: int
+    quantity: int = 0
+
+
+class LinenInventoryUpdate(BaseModel):
+    counted_on: date
+    lines: list[LinenInventoryLineIn] = Field(default_factory=list)

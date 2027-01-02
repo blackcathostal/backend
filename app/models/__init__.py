@@ -16,6 +16,7 @@ from app.models.google_review_invites import (
 )
 from app.models.commission_period_amounts import CommissionPeriodAmounts
 from app.models.hr_period_amounts import HrPeriodAmounts
+from app.models.linen_inventory import LinenInventoryCounts, LinenItems
 from app.models.logs import Logs
 from app.models.eerr_month_snapshots import EerrMonthSnapshots
 from app.models.occupancy_stats import OccupancyDayStats, OccupancyRoomTypeStats
@@ -74,6 +75,8 @@ __all__ = [
     "GoogleReviewInviteLogs",
     "CommissionPeriodAmounts",
     "HrPeriodAmounts",
+    "LinenItems",
+    "LinenInventoryCounts",
     "EerrMonthSnapshots",
     "OccupancyDayStats",
     "OccupancyRoomTypeStats",
