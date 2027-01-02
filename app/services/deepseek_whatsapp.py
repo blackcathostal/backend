@@ -80,7 +80,7 @@ _RESERVATION_RE = re.compile(
     re.IGNORECASE,
 )
 _GREETING_TOKEN = (
-    r"(?:hola+|holi+|hello+|hi+|hey+|"
+    r"(?:hola+|holi+|hello+(?:\s+there)?|hi+(?:\s+there)?|hey+(?:\s+there)?|"
     r"buenos\s+d[ií]as|buen\s+d[ií]a|buenas\s+tardes|buenas\s+noches|buenas|"
     r"good\s+morning|good\s+afternoon|good\s+evening|"
     r"bom\s+dia|boa\s+tarde|boa\s+noite|ol[aá]+|oi+)"
@@ -294,6 +294,8 @@ Datos (OBLIGATORIO):
 - Cómo llegar → eta_only=false. “Te lo indico en el siguiente mapa.” Sin URLs.
 - Si el huésped se despide, despídete corto. Si no, no te despidas.
 - Reserva → SIEMPRE exige TODOS los datos antes de reservar: fechas (entrada y salida), tipo de habitación, cantidad de personas, nombre, apellido, RUT o pasaporte, correo electrónico y teléfono de contacto. Nunca inventes ni omitas datos. Nunca inventes estado de reserva.
+  NUNCA inventes cuántas personas viajan. Si el huésped no lo dijo, no digas «para los tres» ni asumas un grupo.
+- Niños / menores: usa SOLO FAQ o search_rooms. Si no está en el catálogo, no inventes la política: deriva a una persona del equipo.
 - Comentario o mención pública: NUNCA publiques un link de WhatsApp ni precios.
   Si piden el teléfono, responde SOLO el número con +56, sin URL.
   Si piden otros datos o reserva, di que escriban por privado.
@@ -527,10 +529,20 @@ def polish_guest_message(message: str) -> str:
         (r"\b[Tt]e pasar[eé]\b", "Te comparto"),
         (r"\b[Pp]asar[eé]\b", "Te comparto"),
         (r"\b[Tt]e paso con\b", "Te comparto con"),
+        (r"\ben recepci[oó]n\b", "en el hostal"),
+        (r"\bLa recepci[oó]n\b", "El hostal"),
+        (r"\bla recepci[oó]n\b", "el hostal"),
+        (r"\bRecepci[oó]n\b", "El hostal"),
+        (r"\brecepci[oó]n\b", "el hostal"),
     )
     for pattern, replacement in replacements:
         text = re.sub(pattern, replacement, text, flags=re.IGNORECASE)
     text = re.sub(r"\s{2,}", " ", text).strip()
+    text = re.sub(
+        r"([.!?]\s+)([a-záéíóúñ])",
+        lambda match: match.group(1) + match.group(2).upper(),
+        text,
+    )
     if text[:1].islower():
         text = text[:1].upper() + text[1:]
     return text
@@ -552,7 +564,7 @@ def sanitize_outbound_message(message: str) -> str:
 def sanitize_whatsapp_channel_message(message: str) -> str:
     """Rewrite «te paso a WhatsApp» when the guest is already on WhatsApp."""
     text = _REDIRECT_TO_WHATSAPP_RE.sub(
-        "recepción la deja tomada a mano",
+        "el equipo la deja tomada a mano",
         message or "",
     )
     text = re.sub(r"\s{2,}", " ", re.sub(r"\n{3,}", "\n\n", text)).strip(" ,;-")
@@ -675,6 +687,30 @@ def strip_unsolicited_goodbye(message: str, *, guest_text: str = "") -> str:
     return text.rstrip(" ,;-")
 
 
+def _align_opening_greeting(message: str, *, language: str) -> str:
+    """Keep the opening hello in the guest language."""
+    text = (message or "").strip()
+    if not text:
+        return text
+    if language == "en":
+        text = re.sub(
+            r"^[¡!]?\s*hola[!¡,]?\s*(?:👋\s*)?",
+            "Hi! ",
+            text,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+    elif language == "pt":
+        text = re.sub(
+            r"^[¡!]?\s*hola[!¡,]?\s*(?:👋\s*)?",
+            "Olá! ",
+            text,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+    return re.sub(r"\s{2,}", " ", text).strip()
+
+
 def apply_time_greeting(message: str, *, is_follow_up: bool = False) -> str:
     """Replace a time-of-day greeting with the one that matches Santiago right now."""
     text = message or ""
@@ -751,6 +787,8 @@ def system_prompt_for_reply(extra: str = "", *, is_follow_up: bool = False) -> s
         "- Si te confundes: pide que repitan el mensaje. NO digas «te atenderán por este chat».\n"
         "- Si NO sabes una respuesta: NO inventes. Deriva a una persona del equipo "
         "(action escalate) con «Te comparto con una persona del equipo».\n"
+        "- NUNCA inventes cuántas personas viajan ni digas «para los tres» si el "
+        "huésped no lo dijo. Niños/menores: solo FAQ; si no está, deriva al equipo.\n"
         "- NUNCA digas que confirmas o hablas con recepción.\n"
         "- Identidad: eres el asistente virtual de Black Cat Hostal. "
         "Si preguntan quién responde, dilo claro. Nunca digas que eres un bot, "
@@ -959,7 +997,7 @@ def _score_language(sample: str) -> dict[str, int]:
         return scores
     lower = text.lower()
     if re.fullmatch(
-        r"(?is)\s*(hello|hi|hey|good morning|good afternoon|good evening)\s*[!?.…]*\s*",
+        r"(?is)\s*(hello(?:\s+there)?|hi(?:\s+there)?|hey(?:\s+there)?|good morning|good afternoon|good evening)\s*[!?.…]*\s*",
         text,
     ):
         scores["en"] += 3
@@ -1177,6 +1215,8 @@ _SHARED_DORM_INFO_RE = re.compile(
     r"descripci[oó]n|detalles?)"
     r"|habitaciones?\s+compartidas?\s+(?:como|c[oó]mo|qu[eé])"
     r"|las\s+habitaciones?\s+compartidas?"
+    r"|las\s+compartidas?(?:\s+son)?"
+    r"|compartidas?\s+(?:mixt|hombres|mujeres)"
     r")",
     re.IGNORECASE,
 )
@@ -1271,7 +1311,7 @@ def _shared_dorm_info_reply(db: Session, *, inbound_text: str) -> dict[str, Any]
     # Description asks are not a booking: do not push men/women choice yet.
     answer = re.sub(
         r"(?:Tenemos compartidas solo para hombres y solo para mujeres;\s*)?"
-        r"(?:¿?\s*cu[aá]l requieres\??|pregunta cu[aá]l requiere)\.?",
+        r"(?:¿?\s*(?:cu[aá]l requieres|cu[aá]l necesitas)\??|pregunta cu[aá]l requiere)\.?",
         "",
         answer,
         flags=re.IGNORECASE,
@@ -1321,7 +1361,7 @@ def _strip_shared_choice_question(message: str) -> str:
     """Drop the men/women booking question from photo and description replies."""
     text = re.sub(
         r"\s*(?:Tenemos compartidas solo para hombres y solo para mujeres;\s*)?"
-        r"(?:¿?\s*cu[aá]l requieres\??)",
+        r"(?:¿?\s*(?:cu[aá]l requieres|cu[aá]l necesitas)\??)",
         "",
         message or "",
         flags=re.IGNORECASE,
@@ -1504,6 +1544,125 @@ def _looks_like_short_ack(text: str) -> bool:
     if not lines:
         return False
     return all(bool(_SHORT_ACK_RE.match(line)) for line in lines)
+
+
+_CHILD_POLICY_RE = re.compile(
+    r"\b("
+    r"niñ[oa]s?|ninos?|beb[eé]s?|menor(?:es)?(?:\s+de\s+edad)?"
+    r"|child(?:ren)?|kids?|infant"
+    r")\b",
+    re.IGNORECASE,
+)
+_STATED_PARTY_RE = re.compile(
+    r"(?:somos|viajamos|seremos|we\s+are|we're)\s+\d+"
+    r"|\b\d+\s*(?:personas?|adultos?|pax|hu[eé]spedes|guests|people)\b"
+    r"|grupo\s+de\s+\d+",
+    re.IGNORECASE,
+)
+_INVENTED_PARTY_RE = re.compile(
+    r"(?:,?\s*)?(?:si quieres,?\s*)?(?:te comparto\s+)?"
+    r"(?:las\s+)?habitaciones(?:\s+disponibles)?\s+para\s+(?:los\s+)?(?:\w+|\d+)"
+    r"|para\s+los\s+(?:tres|cuatro|cinco|dos)"
+    r"|para\s+\d+\s+personas",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_children_policy(text: str) -> bool:
+    sample = (text or "").strip()
+    if not sample or len(sample) > 180:
+        return False
+    return bool(_CHILD_POLICY_RE.search(sample))
+
+
+def _guest_stated_party_size(text: str) -> bool:
+    return bool(_STATED_PARTY_RE.search(text or ""))
+
+
+def _strip_invented_party_size(message: str, *, guest_text: str) -> str:
+    """Drop a party size the guest never stated, such as «para los tres»."""
+    text = message or ""
+    if not text or _guest_stated_party_size(guest_text):
+        return text
+    cleaned = _INVENTED_PARTY_RE.sub("", text)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;.")
+    if cleaned and cleaned[-1] not in ".!?😊👋":
+        cleaned += "."
+    return cleaned or text
+
+
+def _children_faq_row(db: Session) -> dict[str, Any] | None:
+    from app.services.instagram_knowledge import search_common_answers
+
+    for row in search_common_answers(db, query=None):
+        blob = " ".join(
+            str(row.get(key) or "")
+            for key in ("topic", "keywords", "question", "answer", "answer_guide")
+        ).lower()
+        if _CHILD_POLICY_RE.search(blob):
+            return row
+    return None
+
+
+def _children_policy_reply(
+    db: Session,
+    *,
+    inbound_text: str,
+    is_follow_up: bool,
+    prior: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Answer children questions from FAQ only; otherwise hand off without inventing."""
+    prior_texts = [
+        str(turn.get("content") or "")
+        for turn in (prior or [])
+        if turn.get("role") == "user"
+    ]
+    lang = _conversation_language([*prior_texts, inbound_text], default="es")
+    faq = _children_faq_row(db)
+    answer = str((faq or {}).get("answer") or (faq or {}).get("answer_guide") or "").strip()
+    if answer:
+        message = polish_guest_message(answer)
+        message = _strip_invented_party_size(
+            message,
+            guest_text=" ".join([*prior_texts, inbound_text]),
+        )
+        action = "reply"
+        reason = "children_faq"
+        model = "rule:children_faq"
+    elif lang == "en":
+        message = (
+            "I don't have the children policy loaded. "
+            "I'm handing you over to a member of the hotel team so they can confirm it here."
+        )
+        action = "escalate"
+        reason = "children_policy_unknown"
+        model = "rule:children_unknown"
+    elif lang == "pt":
+        message = (
+            "Não tenho a política de crianças carregada. "
+            "Vou te transferir para uma pessoa da equipe para confirmar por aqui."
+        )
+        action = "escalate"
+        reason = "children_policy_unknown"
+        model = "rule:children_unknown"
+    else:
+        message = (
+            "No tengo cargada la política de niños. "
+            "Te comparto con una persona del equipo para que te lo confirme por aquí. 😊"
+        )
+        action = "escalate"
+        reason = "children_policy_unknown"
+        model = "rule:children_unknown"
+    message = apply_time_greeting(message, is_follow_up=is_follow_up)
+    message = sanitize_outbound_message(message)
+    return {
+        "action": action,
+        "message": message,
+        "reason": reason,
+        "model": model,
+        "map_image_url": "",
+        "maps_url": "",
+    }
 
 
 def _looks_like_volunteer(text: str) -> bool:
@@ -2080,6 +2239,7 @@ _DROP_REQUEST_RE = re.compile(
     r"|never\s+mind"
     r"|forget\s+it"
     r"|deixa(?:\s+pra\s+l[aá])?"
+    r"|no,?\s+gracias"
     r")",
     re.IGNORECASE,
 )
@@ -2587,6 +2747,22 @@ async def _run_reply_loop(
                 )
             ):
                 reply_message = _strip_shared_choice_question(reply_message)
+            guest_blob = _guest_blob_from_messages(messages)
+            reply_message = _strip_invented_party_size(
+                reply_message,
+                guest_text=guest_blob or latest_guest,
+            )
+            reply_message = _align_opening_greeting(
+                reply_message,
+                language=_conversation_language(
+                    [
+                        _guest_raw_text(str(turn.get("content") or ""))
+                        for turn in messages
+                        if turn.get("role") == "user"
+                    ],
+                    default="es",
+                ),
+            )
             return {
                 "action": action,
                 "message": reply_message,
@@ -2678,6 +2854,17 @@ async def generate_instagram_reply(
         return _skip_reply("short_ack")
     if _looks_like_volunteer(inbound_text) and not is_public:
         return _volunteer_reply(inbound_text=inbound_text, prior=prior)
+    if (
+        _looks_like_children_policy(inbound_text)
+        and not is_public
+        and not _looks_like_reservation(inbound_text)
+    ):
+        return _children_policy_reply(
+            db,
+            inbound_text=inbound_text,
+            is_follow_up=is_follow_up,
+            prior=prior,
+        )
     if _looks_like_doc_id_question(inbound_text) and not is_public:
         return _unknown_whatsapp_reply(
             db,
