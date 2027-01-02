@@ -83,7 +83,7 @@ _GREETING_TOKEN = (
     r"(?:hola+|holi+|hello+|hi+|hey+|"
     r"buenos\s+d[ií]as|buen\s+d[ií]a|buenas\s+tardes|buenas\s+noches|buenas|"
     r"good\s+morning|good\s+afternoon|good\s+evening|"
-    r"bom\s+dia|boa\s+tarde|boa\s+noite|ol[aá]+)"
+    r"bom\s+dia|boa\s+tarde|boa\s+noite|ol[aá]+|oi+)"
 )
 # One or several greetings in a row: «Hola», «Hola buenos días», «Hola, buenas tardes!».
 _GREETING_ONLY_RE = re.compile(
@@ -300,11 +300,12 @@ Datos (OBLIGATORIO):
 - Disponibilidad/cupo → SOLO tras search_room_availability (FNS). NUNCA inventes cupo,
   “sí hay después”, ni fechas alternativas sin volver a consultar FNS. Si FNS dice no hay
   cupo, dilo; no contradigas ni inventes disponibilidad.
-- Compartida: di «Tenemos compartidas solo para hombres y solo para mujeres; ¿cuál
-  requieres?». No preguntes orientación sexual ni fuerces «¿eres hombre o mujer?».
+- Compartida: pregunta «¿cuál requieres?» SOLO si está reservando o consultando cupo.
+  En fotos, precios o descripción, no pidas elegir hombres/mujeres.
+  No preguntes orientación sexual ni fuerces «¿eres hombre o mujer?».
 - Fechas: usa SIEMPRE año actual o futuro (zona America/Santiago). Si el huésped dice
   «diciembre» / «1 al 3» sin año, o «este año», NO uses un año pasado. Hoy manda.
-- Tarifas / lista de precios (solo si preguntan valores generales sin fechas concretas): responde exactamente con «¡Estamos en una promoción temporal! Desde habitaciones compartidas (camarotes o literas) a $19.990 por cama; habitación single Queen y King estándar a $54.990; y habitaciones triples (camas individuales) a $69.990. Todos los valores incluyen IVA.» (si además dieron fechas concretas, consulta search_room_availability).
+- Tarifas / lista de precios (solo si preguntan valores generales sin fechas concretas): usa search_rooms y da SOLO las tarifas del CRUD. Si preguntan un tipo, responde SOLO ese tipo. (si además dieron fechas concretas, consulta search_room_availability).
 - Pago/factura/reclamo o queja (cualquier reclamo, mala experiencia, «no me gustó el servicio», mala atención) → escalate SIEMPRE, con mensaje breve y profesional avisando que una persona del equipo le atenderá por aquí. NUNCA digas «paso tu reclamo a recepción». Spam/vacío → escalate.
 - Si el huésped dice que ya no necesita algo («ya no la necesito», «no», «olvídalo»), responde solo un cierre breve y amable. NO llames herramientas, NO busques reservas y NO repitas ofertas ni derivaciones anteriores.
 - Responde SIEMPRE al último mensaje del huésped; un saludo («Hola») se contesta como saludo, sin repetir derivaciones o cotizaciones previas.
@@ -770,8 +771,9 @@ def system_prompt_for_reply(extra: str = "", *, is_follow_up: bool = False) -> s
         "(nunca create+confirm_extra; eso no borra la vieja). "
         "En IG/FB cotiza SOLO CLP de search_rooms (CRUD). No inventes tarifas. "
         "No digas USD. Nunca digas «por ahí». "
-        "Compartida: di «Tenemos compartidas solo para hombres y solo para mujeres; "
-        "¿cuál requieres?» (no preguntes orientación ni fuerces «¿eres hombre o mujer?»).\n"
+        "Compartida: pregunta cuál hombres/mujeres SOLO si reserva o consulta cupo; "
+        "en fotos o descripción no lo pidas. No preguntes orientación ni fuerces "
+        "«¿eres hombre o mujer?».\n"
         "- Si FNS dice sin cupo para las fechas pedidas: dilo claro y pregunta "
         "otras fechas. NO te quedes pidiendo el mismo tipo (ej. matrimonial) en loop; "
         "no reconsultes las mismas fechas si el huésped solo repite el tipo de pieza.\n"
@@ -1237,14 +1239,10 @@ def _shared_dorm_info_reply(db: Session, *, inbound_text: str) -> dict[str, Any]
             answer = (
                 f"Habitación compartida: cama individual "
                 f"{_format_clp(price)} por persona (noche), "
-                "wifi y desayuno incluidos. "
-                "Tenemos compartidas solo para hombres y solo para mujeres; ¿cuál requieres?"
+                "wifi y desayuno incluidos."
             )
         else:
-            answer = (
-                "Habitación compartida por cama, con wifi y desayuno. "
-                "Tenemos compartidas solo para hombres y solo para mujeres; ¿cuál requieres?"
-            )
+            answer = "Habitación compartida por cama, con wifi y desayuno."
     # Guest-facing: drop internal model notes from FAQ guide.
     answer = re.sub(
         r"\(no inventes[^)]*\)",
@@ -1253,8 +1251,8 @@ def _shared_dorm_info_reply(db: Session, *, inbound_text: str) -> dict[str, Any]
         flags=re.IGNORECASE,
     )
     answer = re.sub(
-        r"pregunta\s+cu[aá]l\s+requiere\s*\([^)]*\)\.?",
-        "¿cuál requieres?",
+        r"pregunta\s+cu[aá]l\s+requiere(?:\s*\([^)]*\))?\.?",
+        "",
         answer,
         flags=re.IGNORECASE,
     )
@@ -1270,7 +1268,17 @@ def _shared_dorm_info_reply(db: Session, *, inbound_text: str) -> dict[str, Any]
         answer,
         flags=re.IGNORECASE,
     )
-    answer = re.sub(r"\s{2,}", " ", answer).strip()
+    # Description asks are not a booking: do not push men/women choice yet.
+    answer = re.sub(
+        r"(?:Tenemos compartidas solo para hombres y solo para mujeres;\s*)?"
+        r"(?:¿?\s*cu[aá]l requieres\??|pregunta cu[aá]l requiere)\.?",
+        "",
+        answer,
+        flags=re.IGNORECASE,
+    )
+    answer = polish_guest_message(re.sub(r"\s{2,}", " ", answer).strip(" .;"))
+    if answer and answer[-1] not in ".!?":
+        answer += "."
     return {
         "action": "reply",
         "message": answer,
@@ -1309,6 +1317,87 @@ def _format_clp(amount: int) -> str:
     return f"${amount:,}".replace(",", ".")
 
 
+def _strip_shared_choice_question(message: str) -> str:
+    """Drop the men/women booking question from photo and description replies."""
+    text = re.sub(
+        r"\s*(?:Tenemos compartidas solo para hombres y solo para mujeres;\s*)?"
+        r"(?:¿?\s*cu[aá]l requieres\??)",
+        "",
+        message or "",
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(r"\s{2,}", " ", text).strip(" ;")
+    if text and text[-1] not in ".!?😊👋":
+        text += "."
+    return text
+
+
+def _room_is_shared(room: dict[str, Any]) -> bool:
+    blob = f"{room.get('name') or ''} {room.get('type') or ''}".lower()
+    return any(token in blob for token in ("compart", "dormitor", "shared"))
+
+
+def _guest_facing_room_name(room: dict[str, Any], lang: str) -> str:
+    name = str(room.get("name") or room.get("type") or "").strip()
+    room_type = str(room.get("type") or "").strip()
+    if _room_is_shared(room):
+        if lang == "en":
+            return "shared bed"
+        if lang == "pt":
+            return "cama compartilhada"
+        return "habitación compartida"
+    if lang == "en":
+        lowered = f"{name} {room_type}".lower()
+        if "triple" in lowered:
+            return "triple room"
+        if any(token in lowered for token in ("matrimonial", "queen", "king", "suite", "twin", "double")):
+            return "double room"
+    return polish_guest_message(name) or name
+
+
+def _rooms_matching_price_ask(
+    rooms: list[dict[str, Any]],
+    inbound_text: str,
+) -> list[dict[str, Any]]:
+    """Keep only the room type the guest asked about, using catalog names/types."""
+    sample = _strip_ig_mentions(inbound_text or "").lower()
+    if not sample:
+        return rooms
+    wants_shared = bool(
+        re.search(
+            r"compartid|compartilh|shared(?:\s+bed|\s+room)?|dormitor|\bcama\b|\bbunk\b",
+            sample,
+        )
+    )
+    wants_private = bool(
+        re.search(r"\bprivad|\bprivate\b|matrimonial|queen|king|suite|twin|triple|double", sample)
+    )
+    matched: list[dict[str, Any]] = []
+    for room in rooms:
+        blob = f"{room.get('name') or ''} {room.get('type') or ''}".lower()
+        tokens = [
+            token
+            for token in re.findall(r"[a-záéíóúñ0-9]+", blob)
+            if len(token) >= 4 and token not in {"habitacion", "habitación", "room", "estandar", "estándar"}
+        ]
+        hit = any(token in sample for token in tokens)
+        if wants_shared and _room_is_shared(room):
+            hit = True
+        if wants_private and not _room_is_shared(room):
+            if re.search(r"matrimonial|queen|king|suite|twin|double", sample):
+                hit = any(
+                    token in blob
+                    for token in ("matrimonial", "queen", "king", "suite", "twin", "double")
+                )
+            elif "triple" in sample:
+                hit = "triple" in blob
+            elif re.search(r"\bprivad|\bprivate\b", sample):
+                hit = True
+        if hit:
+            matched.append(room)
+    return matched or rooms
+
+
 def _price_summary_reply(
     *,
     inbound_text: str,
@@ -1326,10 +1415,10 @@ def _price_summary_reply(
     from app.services.instagram_knowledge import search_rooms
 
     with SessionLocal() as db:
-        rooms = search_rooms(db)
+        rooms = _rooms_matching_price_ask(search_rooms(db), inbound_text)
     bits: list[str] = []
     for room in rooms:
-        name = str(room.get("name") or room.get("type") or "").strip()
+        name = _guest_facing_room_name(room, lang)
         price = int(room.get("price_clp") or 0)
         if not name or price <= 0:
             continue
@@ -1341,11 +1430,23 @@ def _price_summary_reply(
             else "Aún no hay tarifas de habitaciones cargadas en el panel."
         )
     elif lang == "en":
-        body = "From " + ", ".join(bits) + " (per night)."
+        body = (
+            f"{bits[0]} per night."
+            if len(bits) == 1
+            else "From " + ", ".join(bits) + " (per night)."
+        )
     elif lang == "pt":
-        body = "A partir de " + ", ".join(bits) + " (por noite)."
+        body = (
+            f"{bits[0]} por noite."
+            if len(bits) == 1
+            else "A partir de " + ", ".join(bits) + " (por noite)."
+        )
     else:
-        body = "Desde " + ", ".join(bits) + " (noche)."
+        body = (
+            f"{bits[0]} por noche."
+            if len(bits) == 1
+            else "Desde " + ", ".join(bits) + " (noche)."
+        )
     if bits and not is_follow_up:
         if lang == "en":
             message = f"Hi! {body}"
@@ -1676,7 +1777,18 @@ def _human_greeting_reply(
         if turn.get("role") == "user"
     ]
     lang = _conversation_language([*prior_texts, inbound_text], default="es")
-    if lang == "en":
+    if is_follow_up:
+        if lang == "en":
+            message = "Hi! How can I help you?"
+        elif lang == "pt":
+            message = "Olá! Em que posso ajudar?"
+        elif lang == "fr":
+            message = "Bonjour ! Comment puis-je vous aider ?"
+        elif lang == "de":
+            message = "Hallo! Wie kann ich helfen?"
+        else:
+            message = "¡Hola! ¿En qué te puedo ayudar?"
+    elif lang == "en":
         message = "Hi! 👋 I'm the virtual assistant of Black Cat Hostal. How can I help you today?"
     elif lang == "pt":
         message = "Olá! 👋 Sou o assistente virtual do Black Cat Hostal. Em que posso ajudar hoje?"
@@ -1956,6 +2068,57 @@ _CANCEL_INTENT_RE = re.compile(
 
 def looks_like_cancel_intent(text: str) -> bool:
     return bool(_CANCEL_INTENT_RE.search(str(text or "")))
+
+
+_DROP_REQUEST_RE = re.compile(
+    r"("
+    r"ya\s+no\s+(?:la|lo|las|los)?\s*necesito"
+    r"|ya\s+no\s+quiero"
+    r"|olv[ií]dalo"
+    r"|d[eé]jalo(?:\s+as[ií])?"
+    r"|no\s+hace\s+falta"
+    r"|never\s+mind"
+    r"|forget\s+it"
+    r"|deixa(?:\s+pra\s+l[aá])?"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_drop_request(text: str) -> bool:
+    sample = (text or "").strip()
+    if not sample or len(sample) > 80:
+        return False
+    if re.search(r"cancel|anul|elimin", sample, re.IGNORECASE):
+        return False
+    return bool(_DROP_REQUEST_RE.search(sample))
+
+
+def _drop_request_reply(
+    *,
+    inbound_text: str,
+    prior: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    prior_texts = [
+        str(turn.get("content") or "")
+        for turn in (prior or [])
+        if turn.get("role") == "user"
+    ]
+    lang = _conversation_language([*prior_texts, inbound_text], default="es")
+    if lang == "en":
+        message = "No problem, thanks for letting me know."
+    elif lang == "pt":
+        message = "Sem problemas, obrigado por avisar."
+    else:
+        message = "Perfecto, gracias por avisar."
+    return {
+        "action": "reply",
+        "message": message,
+        "reason": "guest_dropped_request",
+        "model": "rule:drop_request",
+        "map_image_url": "",
+        "maps_url": "",
+    }
 
 
 def _fns_availability_snapshot(result: dict[str, Any]) -> dict[str, Any]:
@@ -2409,6 +2572,21 @@ async def _run_reply_loop(
                 ).strip()
                 if not reply_message:
                     reply_message = "Te mando las fotos."
+            latest_guest = ""
+            for turn in reversed(messages):
+                if turn.get("role") == "user":
+                    latest_guest = _guest_raw_text(str(turn.get("content") or ""))
+                    if latest_guest.strip():
+                        break
+            if (
+                reply_message
+                and not _looks_like_reservation(latest_guest)
+                and (
+                    bool(_PHOTO_REQUEST_RE.search(latest_guest or ""))
+                    or _looks_like_shared_dorm_info(latest_guest)
+                )
+            ):
+                reply_message = _strip_shared_choice_question(reply_message)
             return {
                 "action": action,
                 "message": reply_message,
@@ -2487,6 +2665,14 @@ async def generate_instagram_reply(
         )
     if _looks_like_goodbye_only(inbound_text):
         return _goodbye_reply(inbound_text=inbound_text, prior=prior)
+    if _looks_like_drop_request(inbound_text):
+        prior_blob = " ".join(str(turn.get("content") or "") for turn in prior).lower()
+        booking_thread = bool(
+            re.search(r"reserv|booking|disponib|confirmad|cancel", prior_blob)
+        )
+        # Allowlisted booking chats still need check/cancel tools on drop phrases.
+        if not (can_book and looks_like_cancel_intent(inbound_text) and booking_thread):
+            return _drop_request_reply(inbound_text=inbound_text, prior=prior)
     if is_follow_up and _looks_like_short_ack(inbound_text):
         # Avoid a second bubble like “Exacto, ese es el valor” after already answering.
         return _skip_reply("short_ack")
