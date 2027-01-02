@@ -41,16 +41,21 @@ def ensure_linen_inventory_catalog(db: Session) -> None:
         if not code or not name:
             continue
         row = db.query(LinenItems).filter(LinenItems.code == code).first()
-        if row is None:
-            row = LinenItems(code=code)
-            db.add(row)
-        row.name = name[:160]
-        row.category = str(item.get("category") or "").strip()[:80]
+        if row is not None:
+            continue
         try:
-            row.sort_order = int(item.get("sort_order") or 0)
+            sort_order = int(item.get("sort_order") or 0)
         except (TypeError, ValueError):
-            row.sort_order = 0
-        row.is_active = bool(item.get("is_active", True))
+            sort_order = 0
+        db.add(
+            LinenItems(
+                code=code,
+                name=name[:160],
+                category=str(item.get("category") or "").strip()[:80],
+                sort_order=sort_order,
+                is_active=bool(item.get("is_active", True)),
+            )
+        )
     db.flush()
 
     if db.query(LinenInventoryCounts).count() > 0:

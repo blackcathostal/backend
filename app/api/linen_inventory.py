@@ -54,6 +54,21 @@ def require_linen_inventory(
     return user
 
 
+def require_linen_items(
+    user: Users = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Users:
+    codes = _permission_codes_for_user(db, user)
+    role_name = str(getattr(user.role, "name", "") or "")
+    if (
+        "maintainers" not in codes
+        and "linen_inventory" not in codes
+        and role_name != "Administrador"
+    ):
+        raise HTTPException(status_code=403, detail="No autorizado")
+    return user
+
+
 def _slug_code(name: str) -> str:
     normalized = unicodedata.normalize("NFKD", name)
     ascii_name = "".join(ch for ch in normalized if not unicodedata.combining(ch))
@@ -200,7 +215,7 @@ def update_linen_inventory(
 @router.get("/items/", response_model=list[LinenItemOut])
 def list_linen_items(
     db: Session = Depends(get_db),
-    _: Users = Depends(require_linen_inventory),
+    _: Users = Depends(require_linen_items),
 ) -> list[LinenItemOut]:
     ensure_linen_inventory_catalog(db)
     db.commit()
@@ -216,7 +231,7 @@ def list_linen_items(
 def get_linen_item(
     item_id: int,
     db: Session = Depends(get_db),
-    _: Users = Depends(require_linen_inventory),
+    _: Users = Depends(require_linen_items),
 ) -> LinenItemOut:
     row = db.query(LinenItems).filter(LinenItems.id == item_id).first()
     if row is None:
@@ -229,7 +244,7 @@ def get_linen_item(
 def create_linen_item(
     payload: LinenItemIn,
     db: Session = Depends(get_db),
-    _: Users = Depends(require_linen_inventory),
+    _: Users = Depends(require_linen_items),
 ) -> LinenItemOut:
     name = payload.name.strip()
     category = payload.category.strip()
@@ -257,7 +272,7 @@ def update_linen_item(
     item_id: int,
     payload: LinenItemIn,
     db: Session = Depends(get_db),
-    _: Users = Depends(require_linen_inventory),
+    _: Users = Depends(require_linen_items),
 ) -> LinenItemOut:
     row = db.query(LinenItems).filter(LinenItems.id == item_id).first()
     if row is None:
@@ -280,7 +295,7 @@ def update_linen_item(
 def delete_linen_item(
     item_id: int,
     db: Session = Depends(get_db),
-    _: Users = Depends(require_linen_inventory),
+    _: Users = Depends(require_linen_items),
 ) -> dict[str, bool]:
     row = db.query(LinenItems).filter(LinenItems.id == item_id).first()
     if row is None:
@@ -305,6 +320,8 @@ def list_linen_inventory_counts(
     db: Session = Depends(get_db),
     _: Users = Depends(require_linen_inventory),
 ) -> list[LinenInventoryCountSummary]:
+    ensure_linen_inventory_catalog(db)
+    db.commit()
     rows = (
         db.query(
             LinenInventoryCounts.counted_on,
