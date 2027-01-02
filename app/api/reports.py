@@ -1616,11 +1616,23 @@ def received_documents_report(
 
 def require_administrator(
     user: Users = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ) -> Users:
-    role_name = str(getattr(getattr(user, "role", None), "name", "") or "")
-    if role_name != settings.admin_role_name:
+    loaded = (
+        db.query(Users)
+        .options(joinedload(Users.role))
+        .filter(Users.id == user.id)
+        .first()
+    ) or user
+    role_name = str(getattr(getattr(loaded, "role", None), "name", "") or "").strip()
+    allowed_role_names = {
+        str(settings.admin_role_name or "").strip(),
+        "Administrador",
+    }
+    allowed_role_names.discard("")
+    if role_name not in allowed_role_names:
         raise HTTPException(status_code=403, detail="No autorizado")
-    return user
+    return loaded
 
 
 @router.get("/linen-inventory", response_model=LinenInventoryReportOut)
