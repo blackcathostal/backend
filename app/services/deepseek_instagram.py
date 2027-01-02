@@ -290,7 +290,10 @@ Datos (OBLIGATORIO):
 - Fechas: usa SIEMPRE año actual o futuro (zona America/Santiago). Si el huésped dice
   «diciembre» / «1 al 3» sin año, o «este año», NO uses un año pasado. Hoy manda.
 - Tarifas noche (solo si preguntan): usa search_rooms y da SOLO las tarifas del CRUD.
-- Pago/factura/reclamo conflictivo → escalate. Spam/vacío → escalate.
+- Pago/factura/reclamo conflictivo, o si piden hablar con una persona →
+  NUNCA digas que alguien te atenderá por Instagram o Facebook: aquí el equipo no puede responder.
+  Pásalos a WhatsApp con el enlace de handoff y diles que envíen el mensaje que ya viene escrito.
+- Spam/vacío → escalate.
 
 Alcance:
 - Solo Black Cat Hostal. Tema ajeno: di breve que este canal es solo para el hostal.
@@ -416,7 +419,7 @@ def whatsapp_click_url(whatsapp_url: str = "") -> str:
     """Public share link without WhatsApp OG image (safe to put in IG text)."""
     from app.services.short_links import whatsapp_share_url
 
-    return whatsapp_share_url(whatsapp_digits(whatsapp_url))
+    return whatsapp_share_url(whatsapp_url or whatsapp_digits(whatsapp_url))
 
 
 def whatsapp_phone_display(whatsapp_url: str = "") -> str:
@@ -519,7 +522,13 @@ def extract_whatsapp_link(message: str) -> tuple[str, str]:
     match = _ANY_WA_TOKEN_RE.search(text)
     if not match:
         return text.strip(), ""
-    direct = whatsapp_direct_url(match.group(0))
+    token = match.group(0)
+    if "/api/w/" in token:
+        direct = token if token.startswith("http") else f"https://{token.lstrip('/')}"
+    else:
+        from app.services.short_links import whatsapp_direct_url as share_direct_url
+
+        direct = share_direct_url(token)
     cleaned = _ANY_WA_TOKEN_RE.sub(" ", text)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;-")
     return cleaned, direct
@@ -595,7 +604,7 @@ def enforce_single_short_reply(message: str, *, max_chars: int = MAX_REPLY_CHARS
     text = re.sub(r"\s*\n\s*", " ", text)
     text = re.sub(r"\s{2,}", " ", text).strip()
     # Never chop a WhatsApp link — keep it intact even if the reply is a bit longer.
-    wa_match = _WA_ME_RE.search(text) or _WA_ME_PLAIN_RE.search(text)
+    wa_match = _WA_ME_RE.search(text) or _WA_ME_PLAIN_RE.search(text) or _SHARE_WA_RE.search(text)
     wa_tail = wa_match.group(0) if wa_match else ""
     limit = max(max_chars, len(wa_tail) + 80) if wa_tail else max_chars
     if len(text) <= limit:
@@ -2296,13 +2305,36 @@ async def generate_instagram_reply(
     if _looks_like_volunteer(inbound_text) and not is_public:
         return _volunteer_reply(inbound_text=inbound_text, prior=prior)
     if _looks_like_doc_id_question(inbound_text) and not is_public:
-        return _unknown_whatsapp_reply(
+        from app.services.meta_human_handoff import build_handoff_reply
+
+        return build_handoff_reply(
             db,
+            channel=channel,
+            username=author_username,
             inbound_text=inbound_text,
-            is_follow_up=is_follow_up,
             prior=prior,
             reason="doc_id_whatsapp",
         )
+    if not is_public:
+        from app.services.meta_human_handoff import (
+            looks_like_human_request,
+            looks_like_unknown_policy_ask,
+            build_handoff_reply,
+        )
+        from app.services.whatsapp_bot import _looks_like_complaint
+
+        if (
+            looks_like_human_request(inbound_text)
+            or looks_like_unknown_policy_ask(inbound_text)
+            or _looks_like_complaint(inbound_text)
+        ):
+            return build_handoff_reply(
+                db,
+                channel=channel,
+                username=author_username,
+                inbound_text=inbound_text,
+                prior=prior,
+            )
     if _looks_like_availability_without_dates(inbound_text) and not is_public:
         return _reservation_whatsapp_reply(
             db,
@@ -2393,7 +2425,8 @@ async def generate_instagram_reply(
         "Al reservar: primero pide los datos del formulario "
         "(nombre, apellido, email, teléfono, RUT/pasaporte, fechas, habitación). "
         "Si falla create_room_booking: discúlpate, resume lo que quería "
-        "reservar y pide un dato faltante o deriva a una persona del equipo. "
+        "reservar y pide un dato faltante. Si hace falta una persona, "
+        "pásalo a WhatsApp: aquí el equipo no puede responder. "
         "Preguntas de info (compartidas, estacionamiento, costo extra, piscina): "
         "usa get_hostel_info / search_common_answers / search_rooms y responde "
         "ESA pregunta. No pidas fechas salvo que esté reservando."
@@ -2481,6 +2514,27 @@ async def generate_instagram_reply(
         ) from exc
     if is_public and _public_reply_leaks_contact(str(result.get("message") or "")):
         return _public_dm_invite_reply(inbound_text)
+    if not is_public:
+        from app.services.meta_human_handoff import (
+            HANDOFF_REASON,
+            build_handoff_reply,
+            is_meta_channel,
+            looks_like_here_human_claim,
+        )
+
+        action = str(result.get("action") or "").strip().lower()
+        message = str(result.get("message") or "")
+        if is_meta_channel(channel) and (
+            action == "escalate" or looks_like_here_human_claim(message)
+        ):
+            return build_handoff_reply(
+                db,
+                channel=channel,
+                username=author_username,
+                inbound_text=inbound_text,
+                prior=prior,
+                reason=str(result.get("reason") or HANDOFF_REASON),
+            )
     return result
 
 
@@ -2529,12 +2583,36 @@ async def generate_test_chat(
         result["channel"] = channel
         return result
     if _looks_like_doc_id_question(inbound_text):
-        result = _unknown_whatsapp_reply(
+        from app.services.meta_human_handoff import build_handoff_reply
+
+        result = build_handoff_reply(
             db,
+            channel=channel,
+            username="",
             inbound_text=inbound_text,
-            is_follow_up=is_follow_up,
             prior=prior,
             reason="doc_id_whatsapp",
+        )
+        result["channel"] = channel
+        return result
+    from app.services.meta_human_handoff import (
+        build_handoff_reply,
+        looks_like_human_request,
+        looks_like_unknown_policy_ask,
+    )
+    from app.services.whatsapp_bot import _looks_like_complaint
+
+    if (
+        looks_like_human_request(inbound_text)
+        or looks_like_unknown_policy_ask(inbound_text)
+        or _looks_like_complaint(inbound_text)
+    ):
+        result = build_handoff_reply(
+            db,
+            channel=channel,
+            username="",
+            inbound_text=inbound_text,
+            prior=prior,
         )
         result["channel"] = channel
         return result

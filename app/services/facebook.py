@@ -751,7 +751,12 @@ def _message_row(thread: dict[str, Any]) -> dict[str, Any]:
         "direction": "out" if own else "in",
         "text": text[:180],
         "created_at": thread.get("updated_time") or last.get("created_time") or "",
-        "status": "replied_human" if own else "pending",
+        "status": (
+            "needs_human"
+            if thread.get("status") == "needs_human"
+            else ("replied_human" if own else "pending")
+        ),
+        "escalation_reason": thread.get("escalation_reason"),
         "message_count": len(messages) or 1,
     }
 
@@ -778,6 +783,7 @@ def list_inbox_page(*, item_type: str | None = None, status: str | None = None) 
                     "text": text,
                     "created_at": item.get("created_at"),
                     "status": item.get("status") or "pending",
+                    "escalation_reason": item.get("escalation_reason"),
                     "message_count": 1,
                 }
             )
@@ -1037,9 +1043,19 @@ async def auto_inbox_reply(item_id: str) -> dict[str, Any]:
     if not is_channel_enabled("facebook"):
         raise InstagramError("El asistente virtual de Facebook está apagado")
     decision = await suggest_inbox_reply(item_id)
-    if decision.get("action") == "escalate":
-        return get_inbox_detail(item_id)
     message = str(decision.get("message") or "").strip()
+    if decision.get("action") == "escalate":
+        detail = get_inbox_detail(item_id)
+        # Staff cannot reply on Facebook. Send the WhatsApp handoff on DMs.
+        if detail.get("type") == "message" and message:
+            await reply_inbox(item_id, message, source="deepseek")
+            thread = get_messenger_thread(item_id)
+            thread["status"] = "needs_human"
+            thread["escalation_reason"] = decision.get("reason") or "escalate"
+            thread["deepseek_draft"] = message
+            _upsert_thread(thread)
+            return get_inbox_detail(item_id)
+        return detail
     if not message:
         raise InstagramError("DeepSeek no escribió una respuesta")
     return await reply_inbox(item_id, message, source="deepseek")

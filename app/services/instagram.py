@@ -3121,7 +3121,20 @@ async def _run_auto_reply_locked(item_id: str) -> dict[str, Any]:
         if decision.get("message"):
             latest["deepseek_draft"] = decision["message"]
         latest["updated_at"] = _now_iso()
-        return upsert_inbox_item(latest)
+        upsert_inbox_item(latest)
+        # Staff cannot reply on Instagram. If the bot prepared a WhatsApp
+        # handoff, send it so the guest is not left in silence.
+        if latest.get("type") == "message" and str(decision.get("message") or "").strip():
+            sent = await send_inbox_reply(
+                str(latest.get("id") or item_id),
+                decision["message"],
+                source="deepseek",
+            )
+            sent["status"] = "needs_human"
+            sent["escalation_reason"] = decision.get("reason") or "escalate"
+            sent["updated_at"] = _now_iso()
+            return upsert_inbox_item(sent)
+        return latest
 
     return await send_inbox_reply(
         str(latest.get("id") or item_id),

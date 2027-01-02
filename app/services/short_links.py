@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 import httpx
 
@@ -138,29 +139,49 @@ def resolve_short_link(code: str) -> str:
     return ""
 
 
-def whatsapp_share_url(whatsapp_url: str = "") -> str:
+def _whatsapp_digits(whatsapp_url: str = "") -> str:
+    raw = str(whatsapp_url or "").strip()
+    path_digits = ""
+    match = re.search(r"(?:/api/w/|wa\.me/)(56\d{8,12})", raw)
+    if match:
+        path_digits = match.group(1)
+    digits = path_digits or "".join(ch for ch in raw.split("?", 1)[0] if ch.isdigit())
+    if not digits:
+        digits = "56949105984"
+    if digits.startswith("9") and len(digits) == 9:
+        digits = f"56{digits}"
+    if not digits.startswith("56"):
+        digits = f"56{digits}" if len(digits) >= 8 else "56949105984"
+    return digits
+
+
+def _whatsapp_prefill(whatsapp_url: str = "", prefill: str = "") -> str:
+    explicit = str(prefill or "").strip()
+    if explicit:
+        return explicit[:300]
+    raw = str(whatsapp_url or "").strip()
+    parsed = urlparse(raw if "://" in raw else f"https://placeholder.local/{raw.lstrip('/')}")
+    values = parse_qs(parsed.query).get("text") or []
+    return str(values[0] if values else "").strip()[:300]
+
+
+def whatsapp_share_url(whatsapp_url: str = "", *, prefill: str = "") -> str:
     """Public /api/w/… landing (no OG image). Never paste wa.me into IG text."""
-    raw = str(whatsapp_url or "").strip()
-    digits = "".join(ch for ch in raw if ch.isdigit())
-    if not digits:
-        digits = "56949105984"
-    if digits.startswith("9") and len(digits) == 9:
-        digits = f"56{digits}"
-    if not digits.startswith("56"):
-        digits = f"56{digits}" if len(digits) >= 8 else "56949105984"
-    return f"{_public_short_origin()}/api/w/{digits}"
+    digits = _whatsapp_digits(whatsapp_url)
+    url = f"{_public_short_origin()}/api/w/{digits}"
+    text = _whatsapp_prefill(whatsapp_url, prefill)
+    if text:
+        return f"{url}?text={quote(text)}"
+    return url
 
 
-def whatsapp_direct_url(whatsapp_url: str = "") -> str:
-    raw = str(whatsapp_url or "").strip()
-    digits = "".join(ch for ch in raw if ch.isdigit())
-    if not digits:
-        digits = "56949105984"
-    if digits.startswith("9") and len(digits) == 9:
-        digits = f"56{digits}"
-    if not digits.startswith("56"):
-        digits = f"56{digits}" if len(digits) >= 8 else "56949105984"
-    return f"https://wa.me/{digits}"
+def whatsapp_direct_url(whatsapp_url: str = "", *, prefill: str = "") -> str:
+    digits = _whatsapp_digits(whatsapp_url)
+    target = f"https://wa.me/{digits}"
+    text = _whatsapp_prefill(whatsapp_url, prefill)
+    if text:
+        return f"{target}?text={quote(text)}"
+    return target
 
 
 def ver_mapa_message(maps_url: str, *, language: str = "es") -> str:

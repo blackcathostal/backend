@@ -981,6 +981,27 @@ async def process_whatsapp_webhook(payload: dict[str, Any]) -> list[dict[str, An
         if _maybe_schedule_audio_transcription(row=row, phone=phone, role="user"):
             results.append({"phone": phone, "saved": True, "transcribing": True, "message_id": mid})
             continue
+        from app.services.meta_human_handoff import looks_like_meta_human_handoff
+
+        if looks_like_meta_human_handoff(row.get("text") or ""):
+            # Guest already talked to the Instagram/Facebook assistant.
+            # Do not greet again: a person takes this WhatsApp chat.
+            record_handoff(
+                phone=phone,
+                guest_message=str(row.get("text") or ""),
+                bot_message="",
+                reason="meta_human_handoff",
+            )
+            pause_bot_for_handoff(phone)
+            results.append(
+                {
+                    "phone": phone,
+                    "saved": True,
+                    "skipped": "meta_human_handoff",
+                    "message_id": mid,
+                }
+            )
+            continue
         if bot_disabled_for_phone(phone):
             results.append({"phone": phone, "saved": True, "skipped": "bot_disabled", "message_id": mid})
             continue

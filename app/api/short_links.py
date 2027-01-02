@@ -23,7 +23,7 @@ def open_short_link(code: str) -> RedirectResponse:
 
 
 @router.get("/w/{digits}", response_class=HTMLResponse)
-def open_whatsapp_landing(digits: str) -> HTMLResponse:
+def open_whatsapp_landing(digits: str, text: str = "") -> HTMLResponse:
     """
     Landing used in Instagram DMs instead of wa.me.
 
@@ -32,7 +32,7 @@ def open_whatsapp_landing(digits: str) -> HTMLResponse:
     """
     if not re.fullmatch(r"56\d{8,12}", digits):
         raise HTTPException(status_code=404, detail="No encontrado")
-    target = whatsapp_direct_url(digits)
+    target = whatsapp_direct_url(digits, prefill=text)
     html = f"""<!DOCTYPE html>
 <html lang="es">
 <head>
