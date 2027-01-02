@@ -45,6 +45,20 @@ def _quantities_by_date(db: Session) -> dict[date, dict[int, int]]:
     return grouped
 
 
+def _resolve_inventory_date(
+    dates: list[date],
+    value: date | None,
+    default: date | None,
+) -> date | None:
+    if not dates:
+        return None
+    if value in dates:
+        return value
+    if value is None:
+        return default
+    return min(dates, key=lambda day: abs((day - value).days))
+
+
 def _week_summary(
     counted_on: date,
     previous_counted_on: date | None,
@@ -79,38 +93,11 @@ def _week_summary(
     )
 
 
-def build_linen_inventory_report(
+def _item_diff_lines(
     db: Session,
-    counted_on: date | None = None,
-) -> LinenInventoryReportOut:
-    ensure_linen_inventory_catalog(db)
-    db.commit()
-
-    dates = _inventory_dates(db)
-    quantities = _quantities_by_date(db)
-    weeks: list[LinenInventoryWeekDiffOut] = []
-    previous_date: date | None = None
-    for day in dates:
-        weeks.append(
-            _week_summary(
-                day,
-                previous_date,
-                quantities.get(day, {}),
-                quantities.get(previous_date) if previous_date is not None else None,
-            )
-        )
-        previous_date = day
-    weeks.reverse()
-
-    selected = counted_on if counted_on in quantities else (dates[-1] if dates else None)
-    if selected is None:
-        return LinenInventoryReportOut()
-
-    selected_index = dates.index(selected)
-    previous_selected = dates[selected_index - 1] if selected_index > 0 else None
-    current_map = quantities.get(selected, {})
-    previous_map = quantities.get(previous_selected, {}) if previous_selected is not None else None
-
+    current_map: dict[int, int],
+    previous_map: dict[int, int] | None,
+) -> tuple[list[LinenInventoryItemDiffOut], int, int, int]:
     item_ids = set(current_map)
     if previous_map is not None:
         item_ids |= set(previous_map)
@@ -120,7 +107,6 @@ def build_linen_inventory_report(
         .order_by(LinenItems.sort_order.asc(), LinenItems.id.asc())
         .all()
     )
-
     lines: list[LinenInventoryItemDiffOut] = []
     increased = decreased = unchanged = 0
     for item in items:
@@ -147,14 +133,80 @@ def build_linen_inventory_report(
                 trend=_trend(difference),
             )
         )
+    return lines, increased, decreased, unchanged
+
+
+def build_linen_inventory_report(
+    db: Session,
+    counted_on: date | None = None,
+    from_counted_on: date | None = None,
+    to_counted_on: date | None = None,
+) -> LinenInventoryReportOut:
+    ensure_linen_inventory_catalog(db)
+    db.commit()
+
+    dates = _inventory_dates(db)
+    quantities = _quantities_by_date(db)
+    weeks: list[LinenInventoryWeekDiffOut] = []
+    previous_date: date | None = None
+    for day in dates:
+        weeks.append(
+            _week_summary(
+                day,
+                previous_date,
+                quantities.get(day, {}),
+                quantities.get(previous_date) if previous_date is not None else None,
+            )
+        )
+        previous_date = day
+    weeks.reverse()
+
+    if not dates:
+        return LinenInventoryReportOut()
+
+    resolved_to = _resolve_inventory_date(
+        dates,
+        to_counted_on or counted_on,
+        dates[-1],
+    )
+    resolved_from = _resolve_inventory_date(
+        dates,
+        from_counted_on,
+        dates[0],
+    )
+    if resolved_from is None or resolved_to is None:
+        return LinenInventoryReportOut(available_dates=dates)
+    if resolved_from > resolved_to:
+        resolved_from, resolved_to = resolved_to, resolved_from
+
+    range_weeks = [
+        week
+        for week in weeks
+        if resolved_from <= week.counted_on <= resolved_to
+    ]
+
+    if resolved_from == resolved_to:
+        selected_index = dates.index(resolved_to)
+        previous_selected = dates[selected_index - 1] if selected_index > 0 else None
+    else:
+        previous_selected = resolved_from
+
+    current_map = quantities.get(resolved_to, {})
+    previous_map = (
+        quantities.get(previous_selected, {}) if previous_selected is not None else None
+    )
+    lines, increased, decreased, unchanged = _item_diff_lines(db, current_map, previous_map)
 
     total_quantity = sum(current_map.values())
     previous_total = sum(previous_map.values()) if previous_map is not None else None
     difference = None if previous_total is None else total_quantity - previous_total
     return LinenInventoryReportOut(
-        counted_on=selected,
+        counted_on=resolved_to,
         previous_counted_on=previous_selected,
-        weeks=weeks,
+        from_counted_on=resolved_from,
+        to_counted_on=resolved_to,
+        available_dates=dates,
+        weeks=range_weeks,
         lines=lines,
         total_quantity=total_quantity,
         previous_total_quantity=previous_total,

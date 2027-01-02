@@ -77,6 +77,9 @@ class LinenInventoryItemDiffOut(BaseModel):
 class LinenInventoryReportOut(BaseModel):
     counted_on: date | None = None
     previous_counted_on: date | None = None
+    from_counted_on: date | None = None
+    to_counted_on: date | None = None
+    available_dates: list[date] = Field(default_factory=list)
     weeks: list[LinenInventoryWeekDiffOut] = Field(default_factory=list)
     lines: list[LinenInventoryItemDiffOut] = Field(default_factory=list)
     total_quantity: int = 0

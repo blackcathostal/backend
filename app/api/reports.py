@@ -1638,7 +1638,14 @@ def require_administrator(
 @router.get("/linen-inventory", response_model=LinenInventoryReportOut)
 def linen_inventory_report(
     counted_on: date | None = None,
+    from_counted_on: date | None = None,
+    to_counted_on: date | None = None,
     db: Session = Depends(get_db),
     _: Users = Depends(require_administrator),
 ) -> LinenInventoryReportOut:
-    return build_linen_inventory_report(db, counted_on)
+    return build_linen_inventory_report(
+        db,
+        counted_on=counted_on,
+        from_counted_on=from_counted_on,
+        to_counted_on=to_counted_on,
+    )
