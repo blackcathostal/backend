@@ -131,7 +131,7 @@ def _booking_gate() -> dict[str, Any] | None:
         "ok": False,
         "error": (
             "Reserva por API no habilitada para este usuario. "
-            "Ofrece WhatsApp con get_hostel_info."
+            "Pide fechas y cantidad de personas en este mismo chat."
         ),
         "channel": channel,
         "username": username,

@@ -79,15 +79,15 @@ def _parse_allowlist(raw: str) -> set[str]:
 
 
 def booking_allowed(*, channel: str, username: str | None) -> bool:
-    """Pilot gate: only listed Instagram/Facebook/WhatsApp users can use FNS booking tools."""
+    """Gate FNS booking tools: WhatsApp stays allowlisted; Instagram/Facebook DMs book in-channel."""
     handle = str(username or "").strip().lower().lstrip("@")
     if not handle:
         return False
     ch = str(channel or "instagram").strip().lower()
-    if ch in {"instagram", "ig"}:
-        return handle in _parse_allowlist(settings.fns_booking_ig_allowlist)
-    if ch in {"facebook", "fb", "messenger"}:
-        return handle in _parse_allowlist(settings.fns_booking_fb_allowlist)
+    if ch in {"instagram", "ig", "facebook", "fb", "messenger"}:
+        # Private Instagram/Facebook DMs book in-channel, same flow as WhatsApp.
+        # Public comments never reach booking tools.
+        return True
     if ch in {"whatsapp", "wa"}:
         from app.services.google_review_invites import normalize_guest_phone
 

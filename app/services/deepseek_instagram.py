@@ -276,7 +276,8 @@ Datos (OBLIGATORIO):
 - Tiempo/distancia → get_directions_from_hostel eta_only=true: solo minutos en auto, sin mapa.
 - Cómo llegar → eta_only=false. “Te lo indico en el siguiente mapa.” Sin URLs.
 - Si el huésped se despide, despídete corto. Si no, no te despidas.
-- Reserva → SIEMPRE exige TODOS los datos antes de reservar: fechas (entrada y salida), tipo de habitación, cantidad de personas, nombre, apellido, RUT o pasaporte, correo electrónico y teléfono de contacto. Nunca inventes ni omitas datos.
+- Reserva → atiéndela en este mismo chat. Pide fechas, personas y datos del formulario aquí.
+  NUNCA mandes a reservar por WhatsApp. SIEMPRE exige TODOS los datos antes de reservar: fechas (entrada y salida), tipo de habitación, cantidad de personas, nombre, apellido, RUT o pasaporte, correo electrónico y teléfono de contacto. Nunca inventes ni omitas datos.
   Nunca inventes estado de reserva.
 - Comentario o mención pública: NUNCA te presentes como asistente virtual.
   NUNCA saludes ni publiques teléfono, link de WhatsApp, precios ni datos de reserva.
@@ -288,7 +289,7 @@ Datos (OBLIGATORIO):
   requieres?». No preguntes orientación sexual ni fuerces «¿eres hombre o mujer?».
 - Fechas: usa SIEMPRE año actual o futuro (zona America/Santiago). Si el huésped dice
   «diciembre» / «1 al 3» sin año, o «este año», NO uses un año pasado. Hoy manda.
-- Tarifas noche (solo si preguntan): Matrimonial/Suite $54.990, Twin $54.990, Triple $69.990, cama $19.990.
+- Tarifas noche (solo si preguntan): usa search_rooms y da SOLO las tarifas del CRUD.
 - Pago/factura/reclamo conflictivo → escalate. Spam/vacío → escalate.
 
 Alcance:
@@ -701,8 +702,8 @@ def system_prompt_for_reply(extra: str = "", *, is_follow_up: bool = False) -> s
         "- Identidad: eres el asistente virtual de Black Cat Hostal. "
         "Si preguntan quién responde, dilo claro. Nunca digas que eres un bot, "
         "CatBot ni una persona.\n"
-        "- Reserva / «por dónde reservo»: si el huésped NO está autorizado a API, "
-        "WhatsApp + fechas/personas. Si SÍ está autorizado, pide fechas, personas, "
+        "- Reserva / «por dónde reservo»: atiéndela en este mismo chat. "
+        "NUNCA mandes a WhatsApp para reservar. Pide fechas, personas, "
         "nombre/apellido y RUT o número de pasaporte. "
         "Pasaporte = número de pasaporte + nombre completo (no basta el número). "
         "RUT puede ir solo. En cuanto dé identidad, ANTES de crear: "
@@ -1236,6 +1237,91 @@ def _format_clp(amount: int) -> str:
     return f"${amount:,}".replace(",", ".")
 
 
+def _room_is_shared(room: dict[str, Any]) -> bool:
+    blob = f"{room.get('name') or ''} {room.get('type') or ''}".lower()
+    return any(token in blob for token in ("compart", "dormitor", "shared"))
+
+
+def _guest_facing_room_name(room: dict[str, Any], lang: str) -> str:
+    name = str(room.get("name") or room.get("type") or "").strip()
+    room_type = str(room.get("type") or "").strip()
+    if _room_is_shared(room):
+        if lang == "en":
+            return "shared bed"
+        if lang == "pt":
+            return "cama compartilhada"
+        return "habitación compartida"
+    if lang == "en":
+        lowered = f"{name} {room_type}".lower()
+        if "triple" in lowered:
+            return "triple room"
+        if any(token in lowered for token in ("matrimonial", "queen", "king", "suite", "twin", "double")):
+            return "double room"
+    return polish_guest_message(name) or name
+
+
+def _rooms_matching_price_ask(
+    rooms: list[dict[str, Any]],
+    inbound_text: str,
+) -> list[dict[str, Any]]:
+    """Keep only the room type the guest asked about, using catalog names/types."""
+    sample = _strip_ig_mentions(inbound_text or "").lower()
+    if not sample:
+        return rooms
+    wants_shared = bool(
+        re.search(
+            r"compartid|compartilh|shared(?:\s+bed|\s+room)?|dormitor|\bcama\b|\bbunk\b",
+            sample,
+        )
+    )
+    wants_private = bool(
+        re.search(r"\bprivad|\bprivate\b|matrimonial|queen|king|suite|twin|triple|double", sample)
+    )
+    matched: list[dict[str, Any]] = []
+    for room in rooms:
+        blob = f"{room.get('name') or ''} {room.get('type') or ''}".lower()
+        tokens = [
+            token
+            for token in re.findall(r"[a-záéíóúñ0-9]+", blob)
+            if len(token) >= 4 and token not in {"habitacion", "habitación", "room", "estandar", "estándar"}
+        ]
+        hit = any(token in sample for token in tokens)
+        if wants_shared and _room_is_shared(room):
+            hit = True
+        if wants_private and not _room_is_shared(room):
+            if re.search(r"matrimonial|queen|king|suite|twin|double", sample):
+                hit = any(
+                    token in blob
+                    for token in ("matrimonial", "queen", "king", "suite", "twin", "double")
+                )
+            elif "triple" in sample:
+                hit = "triple" in blob
+            elif re.search(r"\bprivad|\bprivate\b", sample):
+                hit = True
+        if hit:
+            matched.append(room)
+    return matched or rooms
+
+
+def _looks_like_availability_without_dates(text: str) -> bool:
+    sample = _strip_ig_mentions(text or "")
+    if not sample:
+        return False
+    if not re.search(r"cupo|disponib|available|availability", sample, re.IGNORECASE):
+        return False
+    return not bool(
+        re.search(
+            r"\d{1,2}\s*(?:al|-|/)\s*\d{1,2}|del\s+\d+|"
+            r"enero|febrero|marzo|abril|mayo|junio|julio|agosto|"
+            r"septiembre|octubre|noviembre|diciembre|"
+            r"january|february|march|april|june|july|august|"
+            r"september|october|november|december",
+            sample,
+            re.IGNORECASE,
+        )
+    )
+
+
 def _price_summary_reply(
     *,
     inbound_text: str,
@@ -1253,10 +1339,10 @@ def _price_summary_reply(
     from app.services.instagram_knowledge import search_rooms
 
     with SessionLocal() as db:
-        rooms = search_rooms(db)
+        rooms = _rooms_matching_price_ask(search_rooms(db), inbound_text)
     bits: list[str] = []
     for room in rooms:
-        name = str(room.get("name") or room.get("type") or "").strip()
+        name = _guest_facing_room_name(room, lang)
         price = int(room.get("price_clp") or 0)
         if not name or price <= 0:
             continue
@@ -1268,11 +1354,23 @@ def _price_summary_reply(
             else "Aún no hay tarifas de habitaciones cargadas en el panel."
         )
     elif lang == "en":
-        body = "From " + ", ".join(bits) + " (per night)."
+        body = (
+            f"{bits[0]} per night."
+            if len(bits) == 1
+            else "From " + ", ".join(bits) + " (per night)."
+        )
     elif lang == "pt":
-        body = "A partir de " + ", ".join(bits) + " (por noite)."
+        body = (
+            f"{bits[0]} por noite."
+            if len(bits) == 1
+            else "A partir de " + ", ".join(bits) + " (por noite)."
+        )
     else:
-        body = "Desde " + ", ".join(bits) + " (noche)."
+        body = (
+            f"{bits[0]} por noche."
+            if len(bits) == 1
+            else "Desde " + ", ".join(bits) + " (noche)."
+        )
     if bits and not is_follow_up:
         if lang == "en":
             message = f"Hi! {body}"
@@ -1662,26 +1760,24 @@ def _reservation_whatsapp_reply(
     is_follow_up: bool,
     prior: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Fast path: booking / where-to-reserve always includes the WhatsApp link."""
-    info = hostel_info_dict(db)
-    link = whatsapp_click_url(str(info.get("whatsapp_url") or ""))
+    """Fast path: take the reservation in this same Instagram/Facebook chat."""
+    del db
     prior_texts = [
         str(turn.get("content") or "")
         for turn in (prior or [])
         if turn.get("role") == "user"
     ]
     lang = _conversation_language([*prior_texts, inbound_text], default="es")
-    # Never answer “por ahí” without the link — guests ask again (see @emkrypted).
     if lang == "en":
-        message = f"Reserve on WhatsApp with your dates and guest count: {link}"
+        message = "Please share your check-in/check-out dates and number of guests so we can help you here."
     elif lang == "pt":
-        message = f"Reserve no WhatsApp com datas e quantas pessoas: {link}"
+        message = "Me informa as datas de entrada e saída e quantas pessoas vêm para te ajudar por aqui."
     elif lang == "fr":
-        message = f"Réservez sur WhatsApp avec dates et nombre de personnes: {link}"
+        message = "Indiquez-moi vos dates d'arrivée/départ et le nombre de personnes pour vous aider ici."
     elif lang == "de":
-        message = f"Reserviere per WhatsApp mit Daten und Personenanzahl: {link}"
+        message = "Nenne mir bitte An- und Abreisedatum sowie die Personenanzahl, damit wir dir hier helfen können."
     else:
-        message = f"Reserva por WhatsApp con fechas y cantidad de personas: {link}"
+        message = "Indícame fechas de entrada y salida y cuántas personas vienen para ayudarte por aquí."
     message = apply_time_greeting(message, is_follow_up=is_follow_up)
     message = sanitize_outbound_message(message)
     return {
@@ -2207,7 +2303,14 @@ async def generate_instagram_reply(
             prior=prior,
             reason="doc_id_whatsapp",
         )
-    # Pilot: allowlisted guests go through FNS Motor tools instead of WhatsApp-only.
+    if _looks_like_availability_without_dates(inbound_text) and not is_public:
+        return _reservation_whatsapp_reply(
+            db,
+            inbound_text=inbound_text,
+            is_follow_up=is_follow_up,
+            prior=prior,
+        )
+    # Instagram/Facebook DMs take reservations in this same chat, like WhatsApp.
     if _looks_like_reservation(inbound_text) and not is_public and not can_book:
         return _reservation_whatsapp_reply(
             db,
@@ -2284,19 +2387,18 @@ async def generate_instagram_reply(
         if can_book and not public_ugc
         else ""
     )
-    whatsapp_channel_hint = (
-        "\n\nCanal actual: WhatsApp. Ya estás hablando con el huésped aquí. "
-        "NUNCA digas «te paso a WhatsApp», «escribe por WhatsApp» ni mandes wa.me. "
+    meta_channel_hint = (
+        "\n\nCanal actual: Instagram/Facebook DM. Ya estás hablando con el huésped aquí. "
+        "NUNCA digas «reserva por WhatsApp», «te paso a WhatsApp» ni mandes wa.me para reservar. "
         "Al reservar: primero pide los datos del formulario "
         "(nombre, apellido, email, teléfono, RUT/pasaporte, fechas, habitación). "
-        "Cuando vayas a create_room_booking el sistema envía solo "
-        "«Estoy creando tu reserva…»; tú no repitas ese aviso. "
         "Si falla create_room_booking: discúlpate, resume lo que quería "
-        "reservar y pide un dato faltante o confirma que recepción lo toma a mano. "
+        "reservar y pide un dato faltante o deriva a una persona del equipo. "
         "Preguntas de info (compartidas, estacionamiento, costo extra, piscina): "
         "usa get_hostel_info / search_common_answers / search_rooms y responde "
         "ESA pregunta. No pidas fechas salvo que esté reservando."
-        if str(channel or "").strip().lower() in {"whatsapp", "wa"} and not is_public
+        if str(channel or "").strip().lower() in {"instagram", "ig", "facebook", "fb", "messenger"}
+        and not is_public
         else ""
     )
     base, model, headers = _require_deepseek()
@@ -2304,7 +2406,7 @@ async def generate_instagram_reply(
         {
             "role": "system",
             "content": system_prompt_for_reply(
-                distance_hint + ugc_hint + booking_hint + whatsapp_channel_hint,
+                distance_hint + ugc_hint + booking_hint + meta_channel_hint,
                 is_follow_up=is_follow_up,
             ),
         },
@@ -2355,8 +2457,16 @@ async def generate_instagram_reply(
             timeout=REPLY_LOOP_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError as exc:
-        # WhatsApp: never raise on timeout — return a recoverable guest message.
-        if str(channel or "").strip().lower() in {"whatsapp", "wa"}:
+        # Never leave Instagram/Facebook/WhatsApp DMs hanging on a booking timeout.
+        if str(channel or "").strip().lower() in {
+            "whatsapp",
+            "wa",
+            "instagram",
+            "ig",
+            "facebook",
+            "fb",
+            "messenger",
+        }:
             return {
                 "action": "reply",
                 "message": (
@@ -2364,7 +2474,7 @@ async def generate_instagram_reply(
                     "Ya recibí tu mensaje; en un momento reintento guardar "
                     "o te confirmo por aquí."
                 ),
-                "reason": "reply_loop_timeout_whatsapp",
+                "reason": "reply_loop_timeout_booking",
             }
         raise DeepSeekError(
             "DeepSeek tardó demasiado y se canceló para no dejar el inbox pegado"
