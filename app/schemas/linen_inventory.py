@@ -27,3 +27,25 @@ class LinenInventoryLineIn(BaseModel):
 class LinenInventoryUpdate(BaseModel):
     counted_on: date
     lines: list[LinenInventoryLineIn] = Field(default_factory=list)
+
+
+class LinenItemOut(BaseModel):
+    id: int
+    code: str = ""
+    name: str = ""
+    category: str = ""
+    sort_order: int = 0
+    is_active: bool = True
+
+
+class LinenItemIn(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    category: str = Field(min_length=1, max_length=80)
+    sort_order: int | None = None
+    is_active: bool = True
+
+
+class LinenInventoryCountSummary(BaseModel):
+    counted_on: date
+    item_count: int = 0
+    total_quantity: int = 0

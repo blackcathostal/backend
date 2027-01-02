@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from datetime import date
 
+import re
+import unicodedata
+
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db
@@ -12,7 +16,13 @@ from app.core.security import get_current_user
 from app.models.linen_inventory import LinenInventoryCounts, LinenItems
 from app.models.permissions import RolePermissions
 from app.models.users import Users
-from app.schemas.linen_inventory import LinenInventoryOut, LinenInventoryUpdate
+from app.schemas.linen_inventory import (
+    LinenInventoryCountSummary,
+    LinenInventoryOut,
+    LinenInventoryUpdate,
+    LinenItemIn,
+    LinenItemOut,
+)
 from app.services.linen_inventory import ensure_linen_inventory_catalog
 
 router = APIRouter(prefix="/linen-inventory", tags=["linen-inventory"])
@@ -38,9 +48,42 @@ def require_linen_inventory(
     user: Users = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Users:
-    if "linen_inventory" not in _permission_codes_for_user(db, user):
+    role_name = str(getattr(user.role, "name", "") or "")
+    if "linen_inventory" not in _permission_codes_for_user(db, user) and role_name != "Administrador":
         raise HTTPException(status_code=403, detail="No autorizado")
     return user
+
+
+def _slug_code(name: str) -> str:
+    normalized = unicodedata.normalize("NFKD", name)
+    ascii_name = "".join(ch for ch in normalized if not unicodedata.combining(ch))
+    slug = re.sub(r"[^a-z0-9]+", "_", ascii_name.lower()).strip("_")
+    return (slug or "linen_item")[:80]
+
+
+def _unique_code(db: Session, name: str, exclude_id: int | None = None) -> str:
+    base = _slug_code(name)
+    candidate = base
+    suffix = 2
+    while True:
+        query = db.query(LinenItems).filter(LinenItems.code == candidate)
+        if exclude_id is not None:
+            query = query.filter(LinenItems.id != exclude_id)
+        if query.first() is None:
+            return candidate
+        candidate = f"{base[:70]}_{suffix}"
+        suffix += 1
+
+
+def _item_out(row: LinenItems) -> LinenItemOut:
+    return LinenItemOut(
+        id=int(row.id),
+        code=str(row.code or ""),
+        name=str(row.name or ""),
+        category=str(row.category or ""),
+        sort_order=int(row.sort_order or 0),
+        is_active=bool(row.is_active),
+    )
 
 
 def _inventory_dates(db: Session) -> list[date]:
@@ -151,3 +194,150 @@ def update_linen_inventory(
 
     db.commit()
     return _payload(db, payload.counted_on)
+
+
+@router.get("/items", response_model=list[LinenItemOut], include_in_schema=False)
+@router.get("/items/", response_model=list[LinenItemOut])
+def list_linen_items(
+    db: Session = Depends(get_db),
+    _: Users = Depends(require_linen_inventory),
+) -> list[LinenItemOut]:
+    ensure_linen_inventory_catalog(db)
+    db.commit()
+    rows = (
+        db.query(LinenItems)
+        .order_by(LinenItems.sort_order.asc(), LinenItems.id.asc())
+        .all()
+    )
+    return [_item_out(row) for row in rows]
+
+
+@router.get("/items/{item_id}", response_model=LinenItemOut)
+def get_linen_item(
+    item_id: int,
+    db: Session = Depends(get_db),
+    _: Users = Depends(require_linen_inventory),
+) -> LinenItemOut:
+    row = db.query(LinenItems).filter(LinenItems.id == item_id).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Prenda no encontrada")
+    return _item_out(row)
+
+
+@router.post("/items", response_model=LinenItemOut, include_in_schema=False)
+@router.post("/items/", response_model=LinenItemOut)
+def create_linen_item(
+    payload: LinenItemIn,
+    db: Session = Depends(get_db),
+    _: Users = Depends(require_linen_inventory),
+) -> LinenItemOut:
+    name = payload.name.strip()
+    category = payload.category.strip()
+    if not name or not category:
+        raise HTTPException(status_code=400, detail="Nombre y categoría son obligatorios")
+    sort_order = payload.sort_order
+    if sort_order is None:
+        current_max = db.query(func.max(LinenItems.sort_order)).scalar() or 0
+        sort_order = int(current_max) + 10
+    row = LinenItems(
+        code=_unique_code(db, name),
+        name=name[:160],
+        category=category[:80],
+        sort_order=int(sort_order),
+        is_active=bool(payload.is_active),
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _item_out(row)
+
+
+@router.put("/items/{item_id}", response_model=LinenItemOut)
+def update_linen_item(
+    item_id: int,
+    payload: LinenItemIn,
+    db: Session = Depends(get_db),
+    _: Users = Depends(require_linen_inventory),
+) -> LinenItemOut:
+    row = db.query(LinenItems).filter(LinenItems.id == item_id).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Prenda no encontrada")
+    name = payload.name.strip()
+    category = payload.category.strip()
+    if not name or not category:
+        raise HTTPException(status_code=400, detail="Nombre y categoría son obligatorios")
+    row.name = name[:160]
+    row.category = category[:80]
+    if payload.sort_order is not None:
+        row.sort_order = int(payload.sort_order)
+    row.is_active = bool(payload.is_active)
+    db.commit()
+    db.refresh(row)
+    return _item_out(row)
+
+
+@router.delete("/items/{item_id}")
+def delete_linen_item(
+    item_id: int,
+    db: Session = Depends(get_db),
+    _: Users = Depends(require_linen_inventory),
+) -> dict[str, bool]:
+    row = db.query(LinenItems).filter(LinenItems.id == item_id).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Prenda no encontrada")
+    has_counts = (
+        db.query(LinenInventoryCounts.id)
+        .filter(LinenInventoryCounts.linen_item_id == item_id)
+        .first()
+        is not None
+    )
+    if has_counts:
+        row.is_active = False
+    else:
+        db.delete(row)
+    db.commit()
+    return {"ok": True}
+
+
+@router.get("/counts", response_model=list[LinenInventoryCountSummary], include_in_schema=False)
+@router.get("/counts/", response_model=list[LinenInventoryCountSummary])
+def list_linen_inventory_counts(
+    db: Session = Depends(get_db),
+    _: Users = Depends(require_linen_inventory),
+) -> list[LinenInventoryCountSummary]:
+    rows = (
+        db.query(
+            LinenInventoryCounts.counted_on,
+            func.count(LinenInventoryCounts.id),
+            func.coalesce(func.sum(LinenInventoryCounts.quantity), 0),
+        )
+        .group_by(LinenInventoryCounts.counted_on)
+        .order_by(LinenInventoryCounts.counted_on.desc())
+        .all()
+    )
+    return [
+        LinenInventoryCountSummary(
+            counted_on=counted_on,
+            item_count=int(item_count or 0),
+            total_quantity=int(total_quantity or 0),
+        )
+        for counted_on, item_count, total_quantity in rows
+        if counted_on is not None
+    ]
+
+
+@router.delete("/counts/{counted_on}")
+def delete_linen_inventory_count(
+    counted_on: date,
+    db: Session = Depends(get_db),
+    _: Users = Depends(require_linen_inventory),
+) -> dict[str, bool]:
+    deleted = (
+        db.query(LinenInventoryCounts)
+        .filter(LinenInventoryCounts.counted_on == counted_on)
+        .delete(synchronize_session=False)
+    )
+    db.commit()
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Conteo no encontrado")
+    return {"ok": True}
